@@ -23,6 +23,7 @@ second copy of the list to go stale.
   select, max-price slider, sort select, and the derived list.
 - `cart.js` — pure cart functions (add, remove, set quantity, total) + test sketch; the component keeps only state and rendering.
 - `filters.js` — pure URL helpers (parse/build the filter query string) + `filters.test.js`
+- `checkout.js` — pure checkout rules (form validation, order record, stock decrement) + `checkout.test.js`.
 
 ## Run it
 
@@ -158,6 +159,74 @@ second copy of the filters to go stale, in either direction.
   sorted by name — bad values fall back, they never blank the page.
 - Click "Clear filters": the URL is the plain catalogue URL again.
 
+## Checkout (commit 4 of 5)
+
+The catalogue from commits 1–3 could be browsed, filtered, shared
+and filled — but the cart was a dead end. Today it has somewhere
+to go: the customer leaves a name, a phone number and a pickup
+day, and the shop gets an order record while the stock those
+lines took comes off the shelf.
+
+### The one rule, extended
+
+**State holds the choices; everything else is derived — and the
+shelf is state too.** The cart is still state and the lines and
+total are still derived. What changed is the catalogue data: the
+products the component renders now live in state, initialised
+from `PRODUCTS`, so a checkout that decrements stock shows the
+shelf as it actually is. `PRODUCTS` itself is never mutated — it
+is the starting shelf, and the decremented array is the current
+one.
+
+### How it works
+
+- **Form:** name (2–100 chars), phone (optional, but Australian
+  when given — same rule as the salon's booking API), pickup day
+  (a real date, not in the past, within 14 days — the shop only
+  holds items for two weeks). One error per bad field, shown next
+  to the field.
+- **Stock is re-checked at checkout, not just at add-to-cart:**
+  two customers can hold the last arch mirror in their carts,
+  but only the first checkout gets it. The second gets a named
+  error (`OUT_OF_STOCK`), not a silent short-shipment. A cart
+  line whose product vanished from the catalogue is an error too,
+  not a dropped line — dropping it silently would charge the
+  customer for less than they asked for without telling them.
+- **Order record:** id (`PP-20261129-7F3K` — readable over the
+  phone), lines with prices, total, pickup date, customer, and
+  status `reserved`. The confirmation shows the order number to
+  quote at pickup, and "Start a new order" resets the form.
+- **Scope, stated honestly:** this is a reservation for pickup,
+  not a payment. No payment is taken here and no payment provider
+  is involved — the shop calls to confirm and takes payment at
+  pickup. What the customer gets is a real order number; what the
+  shop gets is a real record of what to hold for whom, and when.
+
+### Files
+
+- `checkout.js` — pure checkout functions (`validateCheckoutForm`,
+  `createOrder`, `applyOrderToStock`) + test sketch; the component
+  keeps only state and rendering.
+- `checkout.test.js` — `node --test` coverage, including the
+  race that matters: two checkouts for the last item in stock,
+  where the second must fail with `OUT_OF_STOCK` (10 tests).
+- `ShopCatalogue.jsx` — the component: catalogue and cart as
+  before, plus the checkout form and the order confirmation. The
+  products it renders now come from state, so a decrement shows
+  immediately.
+
+### Try it
+
+- Add the arch mirror twice (all 2 in stock), check out as Alex
+  Chen for tomorrow: order `PP-…` is confirmed, and the mirror
+  now shows "out of stock".
+- Try a pickup date 15 days out, or a phone number of "123": the
+  form says what is wrong, next to the field, instead of failing
+  silently.
+- Click "Start a new order": the form resets and the shelf stays
+  decremented — the order already happened.
+
 ## What to learn next
 
-- A real checkout: payment, stock decrement, and an order record.
+- Order history for the shop: keep past orders (localStorage) so
+  the owner can see today's pickups at a glance.
