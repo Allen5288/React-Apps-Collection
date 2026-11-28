@@ -10,36 +10,40 @@ import {
   setQuantity,
 } from "./cart";
 import { buildSearch, DEFAULT_FILTERS, parseFilters } from "./filters";
+import {
+  createOrder,
+  defaultPickupDate,
+  latestPickupDate,
+  MAX_PICKUP_DAYS_AHEAD,
+  todayString,
+  validateCheckoutForm,
+} from "./checkout";
 
 // ShopCatalogue — searchable, filterable product catalogue for a
-// small homewares shop. Commit 3 of 5: URL filters.
+// small homewares shop. Commit 4 of 5: checkout.
 //
 // The one rule from commit 1, applied again: state holds the
 // choices, everything else is derived. The cart itself is state
 // ({ productId: quantity }); the cart lines and the total are
 // derived from the cart with useMemo, so the total can never
 // disagree with what the customer added. The list is still derived
-// from the filters, exactly as before.
+// from the filters, exactly as before, and the filters still live
+// in the URL (commit 3).
 //
-// New in this commit: the filters also live in the URL. The four
-// filter states are still the source of truth — the URL is a mirror
-// of them, not a second copy. Changing a filter writes the URL
-// (debounced, one history entry per pause, so typing "lamp" is one
-// back-button step, not four); the back and forward buttons read
-// the URL back into state. A filtered view can be shared as a link,
-// and a link with a bad value still shows products — the parsing in
-// filters.js falls back to defaults instead of rendering nothing.
+// New in this commit: the cart has somewhere to go. The customer
+// leaves a name, a phone number and a pickup day, and the shop
+// gets an order record — id, lines, total, pickup date — while
+// the stock those lines took comes off the shelf. The stock the
+// catalogue shows is now state too (initialised from PRODUCTS):
+// after an order, the shelf the next customer sees is the shelf
+// as it actually is, not the catalogue as it was printed.
 //
-// Deliberately no react-router here: this component is also used
-// standalone (see the README), outside a Router, where
-// useSearchParams would throw. Plain window.history + URLSearchParams
-// does the same job wherever the component is mounted.
-//
-// Scope, stated honestly: this is a reservation list, not a
-// checkout. The customer builds the cart and the shop calls them
-// back to confirm pickup — there is no payment here, and the
-// component does not pretend otherwise. A real checkout (payment,
-// stock decrement, order record) is commit 4 or 5, not this one.
+// Scope, stated honestly: this is a reservation for pickup, not
+// a payment. No payment is taken here and no payment provider is
+// involved — the shop calls the customer to confirm and takes
+// payment at pickup. What the customer gets is a real order
+// number they can quote, and what the shop gets is a real record
+// of what to hold for whom, and when.
 export default function ShopCatalogue() {
   // Initial filters come from the URL, so a shared link opens on
   // the view the sender saw. The window guard keeps this safe
@@ -56,6 +60,15 @@ export default function ShopCatalogue() {
   const [sort, setSort] = useState(initialFilters.sort);
   const [cart, setCart] = useState(createCart);
   const [copied, setCopied] = useState(false);
+  // Stock is state from here on: checkout decrements it, and the
+  // catalogue re-renders from the decremented shelf. PRODUCTS is
+  // the starting shelf, never mutated.
+  const [products, setProducts] = useState(PRODUCTS);
+  const [order, setOrder] = useState(null);
+  const [name, setName] = useState("");
+  const [phone, setPhone] = useState("");
+  const [pickupDate, setPickupDate] = useState(() => defaultPickupDate());
+  const [formErrors, setFormErrors] = useState([]);
 
   // Write the filters to the URL, debounced: a history entry is
   // pushed once the user pauses (400 ms), not once per keystroke or
@@ -96,7 +109,7 @@ export default function ShopCatalogue() {
 
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase();
-    const list = PRODUCTS.filter((p) => {
+    const list = products.filter((p) => {
       if (category !== "All" && p.category !== category) return false;
       if (p.priceAud > maxPrice) return false;
       if (needle && !`${p.name} ${p.description}`.toLowerCase().includes(needle)) return false;
@@ -108,10 +121,10 @@ export default function ShopCatalogue() {
       "price-desc": (a, b) => b.priceAud - a.priceAud,
     };
     return [...list].sort(by[sort]);
-  }, [query, category, maxPrice, sort]);
+  }, [query, category, maxPrice, sort, products]);
 
   // Derived, never stored: the lines to render and the total.
-  const items = useMemo(() => cartItems(cart, PRODUCTS), [cart]);
+  const items = useMemo(() => cartItems(cart, products), [cart, products]);
   const total = useMemo(() => cartTotal(items), [items]);
   const count = cartCount(cart);
 
@@ -139,6 +152,40 @@ export default function ShopCatalogue() {
       setCopied("copy-unavailable");
     }
   };
+
+  const handleCheckout = (event) => {
+    event.preventDefault();
+    // Validate the form first: a bad phone number is a no-show
+    // nobody can prevent, and a past pickup date is a hold the
+    // shop cannot keep. Then create the order, which re-checks
+    // stock as it is right now — the last arch mirror can only
+    // be sold once, even if two customers hold it in their carts.
+    const checked = validateCheckoutForm({ name, phone, pickupDate });
+    if (!checked.ok) {
+      setFormErrors(checked.errors);
+      return;
+    }
+    const placed = createOrder(cart, products, checked.value);
+    if (!placed.ok) {
+      setFormErrors(placed.errors);
+      return;
+    }
+    setProducts(placed.updatedProducts);
+    setOrder(placed.order);
+    setCart(createCart());
+    setFormErrors([]);
+  };
+
+  const handleNewOrder = () => {
+    setOrder(null);
+    setName("");
+    setPhone("");
+    setPickupDate(defaultPickupDate());
+    setFormErrors([]);
+  };
+
+  const errorFor = (field) =>
+    formErrors.find((error) => error.field === field)?.issue;
 
   const isDefaultView =
     query === "" && category === "All" && maxPrice === 200 && sort === "name";
@@ -200,7 +247,7 @@ export default function ShopCatalogue() {
       ) : null}
 
       <p>
-        {filtered.length} of {PRODUCTS.length} products
+        {filtered.length} of {products.length} products
       </p>
 
       {filtered.length === 0 ? (
@@ -237,7 +284,31 @@ export default function ShopCatalogue() {
       )}
 
       <h3>Your cart ({count} {count === 1 ? "item" : "items"})</h3>
-      {items.length === 0 ? (
+      {order ? (
+        <>
+          <p>
+            <strong>Order {order.id} reserved for pickup on {order.pickupDate}.</strong>
+          </p>
+          <ul>
+            {order.lines.map((line) => (
+              <li key={line.productId}>
+                {line.name} — {line.quantity} × ${line.priceAud} = ${line.priceAud * line.quantity}
+              </li>
+            ))}
+          </ul>
+          <p>
+            <strong>Total to pay at pickup: ${order.totalAud}</strong>
+          </p>
+          <p>
+            Thanks, {order.customer.name} — the shop will call
+            {order.customer.phone ? ` ${order.customer.phone}` : " you"} to confirm.
+            Please quote order {order.id} when you collect it.
+          </p>
+          <button type="button" onClick={handleNewOrder}>
+            Start a new order
+          </button>
+        </>
+      ) : items.length === 0 ? (
         <p>Your cart is empty — add something from the catalogue above.</p>
       ) : (
         <>
@@ -280,10 +351,49 @@ export default function ShopCatalogue() {
           <p>
             <strong>Total: ${total}</strong>
           </p>
-          <p>
-            Reserve for pickup — the shop will call you to confirm.
-            No payment is taken here.
-          </p>
+          <form onSubmit={handleCheckout}>
+            <p>
+              Reserve for pickup — no payment is taken here. The shop
+              holds your items, calls you to confirm, and you pay when
+              you collect them.
+            </p>
+            <label>
+              Your name{" "}
+              <input
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="Alex Chen"
+                aria-label="Your name"
+              />
+            </label>
+            {errorFor("name") ? <p>{errorFor("name")}</p> : null}
+            <label>
+              Phone{" "}
+              <input
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                placeholder="0400 000 000"
+                aria-label="Phone number"
+              />
+            </label>
+            {errorFor("phone") ? <p>{errorFor("phone")}</p> : null}
+            <label>
+              Pickup day (within {MAX_PICKUP_DAYS_AHEAD} days){" "}
+              <input
+                type="date"
+                value={pickupDate}
+                min={todayString()}
+                max={latestPickupDate()}
+                onChange={(e) => setPickupDate(e.target.value)}
+                aria-label="Pickup day"
+              />
+            </label>
+            {errorFor("pickupDate") ? <p>{errorFor("pickupDate")}</p> : null}
+            {errorFor("cart") ? <p>{errorFor("cart")}</p> : null}
+            <button type="submit">
+              Place reservation — ${total} to pay at pickup
+            </button>
+          </form>
         </>
       )}
     </div>
