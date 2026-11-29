@@ -20,10 +20,13 @@ second copy of the list to go stale.
   stock, description) + the category list. Swap in the shop's real
   export by keeping the same fields.
 - `ShopCatalogue.jsx` — the component: search box, category
-  select, max-price slider, sort select, and the derived list.
+  select, max-price slider, sort select, the derived list, cart,
+    checkout and the order history section.
 - `cart.js` — pure cart functions (add, remove, set quantity, total) + test sketch; the component keeps only state and rendering.
 - `filters.js` — pure URL helpers (parse/build the filter query string) + `filters.test.js`
 - `checkout.js` — pure checkout rules (form validation, order record, stock decrement) + `checkout.test.js`.
+- `orders.js` — pure order-history functions (load/save, today's
+  pickups, mark collected) + `orders.test.js`.
 
 ## Run it
 
@@ -226,7 +229,66 @@ one.
 - Click "Start a new order": the form resets and the shelf stays
   decremented — the order already happened.
 
-## What to learn next
+## Order history (commit 5 of 5)
 
-- Order history for the shop: keep past orders (localStorage) so
-  the owner can see today's pickups at a glance.
+The order no longer vanishes after checkout. Every placed order is
+kept in `localStorage` on this device, newest first and capped at 50,
+and the shop sees today's pickups at a glance: who is coming, what to
+hold, and what was already collected.
+
+### The one rule, extended
+
+State holds the choices, everything else is derived — and the pickup
+list is derived from the history, never stored separately. "Today's
+pickups" is the orders whose pickup date is today and whose status is
+still `reserved`; marking one collected changes its status, never
+deletes it, so a collected order is still visible on the day sheet
+and a mistaken tap is visible instead of silent.
+
+### How it works
+
+- `orders.js` — pure history functions (`loadOrders`, `saveOrders`,
+  `recordOrder`, `todaysPickups`, `collectedToday`,
+  `markCollected`) + test sketch; the component keeps only state
+  and rendering. Storage is passed in, so the rules test without a
+  browser.
+- `orders.test.js` — `node --test` coverage (6 tests): newest-first
+  order with the 50 cap, today's pickups vs collected, corrupt
+  storage returning `[]`, a failing store returning `false`.
+- `ShopCatalogue.jsx` — the component: orders state loaded once
+  from `localStorage`, recorded on checkout, and the "Today's
+  pickups" section with a "Mark collected" button per order.
+
+### Try it
+
+- Add the arch mirror twice (all 2 in stock), check out as Alex
+  Chen for tomorrow: order `PP-…` is confirmed. Reload the page —
+  the order is still in the history, and tomorrow it appears under
+  "Today's pickups".
+- Click "Mark collected": the order moves from pickups to the
+  "Collected today" line, and stays visible for the rest of the day.
+- Open the page in a private window: the history is empty there —
+  the record lives on this device only, not in an account.
+
+### Case finished (5 of 5)
+
+Search, filter and sort; a cart that cannot disagree with itself;
+shareable filter URLs; a checkout that records a real order and
+takes stock off the shelf; and now an order history that tells the
+shop what to hold for whom today. A small homewares shop can run
+its catalogue on this: customers find things, reserve them, and
+the shop knows what is due for pickup. What it does not do, stated
+plainly: no payment (reservation for pickup only), no backend — the
+history lives in one browser's `localStorage` — and no multi-staff
+permissions. The next case in this repo starts fresh.
+
+### Files
+
+- `products.js` — the catalogue data (12 products).
+- `ShopCatalogue.jsx` — the component: catalogue, cart, checkout,
+  and the order history section.
+- `cart.js` — pure cart functions + tests.
+- `filters.js` — URL filter parsing and building.
+- `checkout.js` — pure checkout functions + tests.
+- `orders.js` — pure order-history functions + tests.
+- `checkout.test.js`, `orders.test.js` — `node --test` coverage.

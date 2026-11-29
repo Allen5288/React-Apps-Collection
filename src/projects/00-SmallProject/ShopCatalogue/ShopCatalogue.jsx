@@ -18,9 +18,17 @@ import {
   todayString,
   validateCheckoutForm,
 } from "./checkout";
+import {
+  collectedToday,
+  loadOrders,
+  markCollected,
+  recordOrder,
+  saveOrders,
+  todaysPickups,
+} from "./orders";
 
 // ShopCatalogue — searchable, filterable product catalogue for a
-// small homewares shop. Commit 4 of 5: checkout.
+// small homewares shop. Commit 5 of 5: order history.
 //
 // The one rule from commit 1, applied again: state holds the
 // choices, everything else is derived. The cart itself is state
@@ -44,6 +52,14 @@ import {
 // payment at pickup. What the customer gets is a real order
 // number they can quote, and what the shop gets is a real record
 // of what to hold for whom, and when.
+//
+// New in this commit: the order does not vanish after checkout.
+// Every placed order is kept in localStorage on this device, and
+// the shop sees today's pickups at a glance — who is coming, what
+// to hold, and what was already collected. The history is a
+// single-device record, not a backend (see orders.js), and the
+// pickup list is derived from it, never stored separately, so the
+// two can never disagree.
 export default function ShopCatalogue() {
   // Initial filters come from the URL, so a shared link opens on
   // the view the sender saw. The window guard keeps this safe
@@ -65,6 +81,10 @@ export default function ShopCatalogue() {
   // the starting shelf, never mutated.
   const [products, setProducts] = useState(PRODUCTS);
   const [order, setOrder] = useState(null);
+  // Order history, loaded once from localStorage on this device.
+  // The list is the shop's day sheet; the pickup list below is
+  // derived from it, never stored separately.
+  const [orders, setOrders] = useState(() => loadOrders());
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
   const [pickupDate, setPickupDate] = useState(() => defaultPickupDate());
@@ -172,8 +192,28 @@ export default function ShopCatalogue() {
     }
     setProducts(placed.updatedProducts);
     setOrder(placed.order);
+    // Keep the order: newest first, capped at 50 (see orders.js).
+    // A storage failure is swallowed — the order still stands, it
+    // just is not kept for the day sheet.
+    setOrders((prev) => {
+      const next = recordOrder(prev, placed.order);
+      saveOrders(next);
+      return next;
+    });
     setCart(createCart());
     setFormErrors([]);
+  };
+
+  // Derived, never stored: today's pickups and today's collections.
+  const pickupsToday = todaysPickups(orders);
+  const collected = collectedToday(orders);
+
+  const handleCollected = (orderId) => {
+    setOrders((prev) => {
+      const next = markCollected(prev, orderId);
+      saveOrders(next);
+      return next;
+    });
   };
 
   const handleNewOrder = () => {
@@ -396,6 +436,35 @@ export default function ShopCatalogue() {
           </form>
         </>
       )}
+      <h3>Today&apos;s pickups ({pickupsToday.length})</h3>
+      {pickupsToday.length === 0 ? (
+        <p>No pickups due today — orders for today will appear here.</p>
+      ) : (
+        <ul>
+          {pickupsToday.map((pickup) => (
+            <li key={pickup.id}>
+              <strong>{pickup.id}</strong> — {pickup.customer.name}
+              {pickup.customer.phone ? ` (${pickup.customer.phone})` : ""} —{" "}
+              {pickup.lines.map((line) => `${line.quantity} × ${line.name}`).join(", ")} —{" "}
+              ${pickup.totalAud} to pay at pickup
+              <br />
+              <button type="button" onClick={() => handleCollected(pickup.id)}>
+                Mark collected
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {collected.length > 0 ? (
+        <p>
+          Collected today ({collected.length}):{" "}
+          {collected.map((pickup) => pickup.id).join(", ")}
+        </p>
+      ) : null}
+      <p>
+        {orders.length} {orders.length === 1 ? "order" : "orders"} kept on
+        this device — the newest 50 at most.
+      </p>
     </div>
   );
 }
