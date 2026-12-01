@@ -4,6 +4,8 @@
 // colour at 16:00 would run to 18:00, past closing, so slots are
 // offered per service — the last start time is closing minus the
 // service duration (see slotsForService).
+import { getService } from './services.js';
+
 export const OPEN_HOURS = ['09:00', '10:00', '11:00', '13:00', '14:00', '15:00', '16:00'];
 export const CLOSING_MINUTES = 17 * 60;
 
@@ -18,7 +20,6 @@ function toMinutes(time) {
 // service would let a customer book a colour that runs past
 // closing — the most common booking bug in a first version.
 export function slotsForService(serviceId) {
-  const { getService } = require('./services.js');
   const service = getService(serviceId);
   if (!service) return [];
   return OPEN_HOURS.filter(
