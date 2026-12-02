@@ -1,14 +1,17 @@
 // SalonBooking.jsx — the booking screen for the salon case.
-// A customer picks a service, a date, and a free slot, enters a
-// name and phone, and books. The component holds no booking rules
-// itself — it calls booking.js / slots.js for everything, so the
-// rules stay testable without rendering anything (see the tests).
-// State is kept in one place (bookings) and the slot list is
-// derived from it, so the screen can never show a slot as free
-// that the rules say is taken. Bookings persist in localStorage
-// (storage.js, commit 2): closing the tab no longer wipes the book.
+// A customer picks a service, a stylist, a date, and a free slot,
+// enters a name and phone, and books. The component holds no booking
+// rules itself — it calls booking.js / slots.js / stylists.js for
+// everything, so the rules stay testable without rendering anything
+// (see the tests). State is kept in one place (bookings) and the
+// slot list is derived from it, so the screen can never show a slot
+// as free that the rules say is taken. Bookings persist in
+// localStorage (storage.js, commit 2): closing the tab no longer
+// wipes the book. The stylist picker (commit 3) lists only the
+// stylists who offer the chosen service and are not off that day.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { SERVICES } from './services.js';
+import { getStylist, stylistsForService } from './stylists.js';
 import { availableSlots } from './slots.js';
 import { createBooking, cancelBooking } from './booking.js';
 import { loadBookings, saveBookings } from './storage.js';
@@ -16,6 +19,8 @@ import { loadBookings, saveBookings } from './storage.js';
 const REASONS = {
   'unknown-service': 'That service is not on the menu.',
   'invalid-date': 'Pick a valid date.',
+  'unknown-stylist': 'That stylist does not work here.',
+  'stylist-unavailable': 'That stylist does not offer this service on that day — pick another stylist or day.',
   'slot-unavailable': 'That slot is taken or does not fit before closing — pick another.',
   'name-required': 'Please enter your name.',
   'phone-required': 'Please enter a phone number so the salon can confirm.',
@@ -23,6 +28,7 @@ const REASONS = {
 
 export default function SalonBooking() {
   const [serviceId, setServiceId] = useState('haircut');
+  const [stylistId, setStylistId] = useState('mia');
   const [date, setDate] = useState('2026-12-02');
   const [time, setTime] = useState('');
   const [customerName, setCustomerName] = useState('');
@@ -50,9 +56,22 @@ export default function SalonBooking() {
     }
   }, [bookings]);
 
+  // Only stylists who offer this service and are not off that day.
+  // If the picked stylist drops out of that list (service or date
+  // changed), the first available stylist is used instead — the
+  // screen never holds a stylist who cannot do the job that day.
+  const availableStylists = useMemo(
+    () => (date ? stylistsForService(serviceId, date) : []),
+    [serviceId, date],
+  );
+  const effectiveStylistId = availableStylists.some((stylist) => stylist.id === stylistId)
+    ? stylistId
+    : (availableStylists[0]?.id ?? '');
+  const stylist = getStylist(effectiveStylistId);
+
   const slots = useMemo(
-    () => (date ? availableSlots(serviceId, date, bookings) : []),
-    [serviceId, date, bookings],
+    () => (date && effectiveStylistId ? availableSlots(serviceId, date, bookings, effectiveStylistId) : []),
+    [serviceId, date, bookings, effectiveStylistId],
   );
 
   const service = SERVICES.find((item) => item.id === serviceId);
@@ -60,7 +79,7 @@ export default function SalonBooking() {
   function handleBook(event) {
     event.preventDefault();
     const result = createBooking(
-      { serviceId, date, time, customerName, phone },
+      { serviceId, stylistId: effectiveStylistId, date, time, customerName, phone },
       bookings,
     );
     if (!result.ok) {
@@ -70,7 +89,7 @@ export default function SalonBooking() {
     setBookings(result.bookings);
     setTime('');
     setMessage(
-      `Booked: ${service.name} on ${date} at ${time} for ${customerName}.`,
+      `Booked: ${service.name} with ${stylist ? stylist.name : 'your stylist'} on ${date} at ${time} for ${customerName}.`,
     );
   }
 
@@ -98,6 +117,20 @@ export default function SalonBooking() {
                 {item.name} — ${item.priceAud}
               </option>
             ))}
+          </select>
+        </label>
+        <label>
+          Stylist
+          <select value={effectiveStylistId} onChange={(event) => { setStylistId(event.target.value); setTime(''); }}>
+            {availableStylists.length === 0 ? (
+              <option value="">No stylist free that day</option>
+            ) : (
+              availableStylists.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.name}
+                </option>
+              ))
+            )}
           </select>
         </label>
         <label>
@@ -132,7 +165,7 @@ export default function SalonBooking() {
         <ul>
           {bookings.map((booking) => (
             <li key={booking.id}>
-              {booking.date} {booking.time} — {booking.customerName} ({booking.serviceId})
+              {booking.date} {booking.time} — {booking.customerName} ({booking.serviceId} with {getStylist(booking.stylistId)?.name || 'any stylist'})
               <button type="button" onClick={() => handleCancel(booking.id)}>Cancel</button>
             </li>
           ))}
