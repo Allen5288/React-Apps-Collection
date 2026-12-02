@@ -91,3 +91,79 @@ test('cancelling frees the slot for a new booking', () => {
 test('cancelling a missing booking fails cleanly', () => {
   assert.deepEqual(cancelBooking(99, EMPTY), { ok: false, reason: 'booking-not-found' });
 });
+
+// --- Day 3: stylist picker -------------------------------------------------
+
+test('a booking stores the stylist', () => {
+  const result = createBooking(
+    { serviceId: 'haircut', stylistId: 'mia', date: '2026-12-02', time: '10:00', customerName: 'Norah', phone: '0490 659 162' },
+    EMPTY,
+  );
+  assert.equal(result.ok, true);
+  assert.equal(result.booking.stylistId, 'mia');
+});
+
+test('an unknown stylist is rejected', () => {
+  const result = validateBooking(
+    { serviceId: 'haircut', stylistId: 'sam', date: '2026-12-02', time: '10:00', customerName: 'Norah', phone: '0490 659 162' },
+    EMPTY,
+  );
+  assert.deepEqual(result, { ok: false, reason: 'unknown-stylist' });
+});
+
+test('a stylist who does not offer the service is rejected', () => {
+  const result = validateBooking(
+    { serviceId: 'haircut', stylistId: 'zoe', date: '2026-12-02', time: '10:00', customerName: 'Norah', phone: '0490 659 162' },
+    EMPTY,
+  );
+  assert.equal(result.reason, 'stylist-unavailable');
+});
+
+test('a stylist on their day off is rejected', () => {
+  // Zoe is off on Wednesdays; 2026-12-02 is a Wednesday.
+  const result = validateBooking(
+    { serviceId: 'colour', stylistId: 'zoe', date: '2026-12-02', time: '10:00', customerName: 'Norah', phone: '0490 659 162' },
+    EMPTY,
+  );
+  assert.equal(result.reason, 'stylist-unavailable');
+});
+
+test('the same slot can be booked with two different stylists', () => {
+  const first = createBooking(
+    { serviceId: 'haircut', stylistId: 'mia', date: '2026-12-02', time: '10:00', customerName: 'Norah', phone: '0490 659 162' },
+    EMPTY,
+  );
+  assert.equal(first.ok, true);
+  const second = createBooking(
+    { serviceId: 'haircut', stylistId: 'ava', date: '2026-12-02', time: '10:00', customerName: 'Kaidan', phone: '0490 659 163' },
+    first.bookings,
+  );
+  assert.equal(second.ok, true);
+  assert.equal(second.bookings.length, 2);
+});
+
+test('the same stylist cannot be double-booked in one slot', () => {
+  const first = createBooking(
+    { serviceId: 'haircut', stylistId: 'mia', date: '2026-12-02', time: '10:00', customerName: 'Norah', phone: '0490 659 162' },
+    EMPTY,
+  );
+  const second = validateBooking(
+    { serviceId: 'haircut', stylistId: 'mia', date: '2026-12-02', time: '10:00', customerName: 'Kaidan', phone: '0490 659 163' },
+    first.bookings,
+  );
+  assert.equal(second.reason, 'slot-unavailable');
+});
+
+test('cancelling frees the stylist slot for a new booking', () => {
+  const created = createBooking(
+    { serviceId: 'haircut', stylistId: 'mia', date: '2026-12-02', time: '10:00', customerName: 'Norah', phone: '0490 659 162' },
+    EMPTY,
+  );
+  const cancelled = cancelBooking(1, created.bookings);
+  assert.equal(cancelled.ok, true);
+  const again = validateBooking(
+    { serviceId: 'haircut', stylistId: 'mia', date: '2026-12-02', time: '10:00', customerName: 'Kaidan', phone: '0490 659 163' },
+    cancelled.bookings,
+  );
+  assert.equal(again.ok, true);
+});
