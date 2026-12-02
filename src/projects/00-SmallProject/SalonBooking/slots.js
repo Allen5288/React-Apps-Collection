@@ -5,6 +5,7 @@
 // offered per service — the last start time is closing minus the
 // service duration (see slotsForService).
 import { getService } from './services.js';
+import { getStylist, isStylistOff } from './stylists.js';
 
 export const OPEN_HOURS = ['09:00', '10:00', '11:00', '13:00', '14:00', '15:00', '16:00'];
 export const CLOSING_MINUTES = 17 * 60;
@@ -32,10 +33,28 @@ export function slotsForService(serviceId) {
 // range — the salon books one client per stylist per slot, and
 // the slot list already prevents overruns, so a start-time match
 // is enough (see README, "Why start-time matching is enough").
-export function availableSlots(serviceId, date, bookings) {
+// Since commit 3 the check is per stylist: pass a stylistId and a
+// slot is free when THAT stylist is free, so two stylists can take
+// the same time for the same service. An unknown stylist, or one
+// who is off that day, has no slots at all.
+// Without a stylistId the old rule applies — any booking for the
+// service blocks the slot — which keeps the earlier tests and the
+// bookings made before stylists existed working. Those old bookings
+// have no stylistId, and they block the slot for every stylist:
+// otherwise a slot the screen shows as free could already be taken.
+export function availableSlots(serviceId, date, bookings, stylistId) {
+  if (stylistId) {
+    const stylist = getStylist(stylistId);
+    if (!stylist || isStylistOff(stylist, date)) return [];
+  }
   const taken = new Set(
     bookings
-      .filter((booking) => booking.date === date && booking.serviceId === serviceId)
+      .filter(
+        (booking) =>
+          booking.date === date &&
+          booking.serviceId === serviceId &&
+          (!stylistId || !booking.stylistId || booking.stylistId === stylistId),
+      )
       .map((booking) => booking.time),
   );
   return slotsForService(serviceId).filter((time) => !taken.has(time));
