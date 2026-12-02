@@ -4,23 +4,39 @@
 // the BookingApi case in NodeJS-Apps-Collection, so the two cases
 // can be compared side by side.
 import { getService } from './services.js';
+import { getStylist, isStylistOff } from './stylists.js';
 import { availableSlots } from './slots.js';
 
 // A booking is valid when: the service exists, the date is a real
-// calendar date, the time is one of the service's slots, that slot
-// is still free, and the customer gave a name and a phone number.
+// calendar date, the stylist (when one is picked) exists, offers
+// that service and is not off that day, the time is one of the
+// service's slots, that slot is still free for that stylist, and
+// the customer gave a name and a phone number.
 // Every failure returns a named reason, not a thrown error, so the
 // UI can show the right message for each one instead of a generic
 // "something went wrong".
+// The stylist is optional: bookings made before stylists existed
+// (commits 1–2) have no stylistId, and they still validate — the
+// slot check without a stylist falls back to the old rule, where
+// any booking blocks the slot.
 export function validateBooking(input, bookings) {
-  const { serviceId, date, time, customerName, phone } = input;
+  const { serviceId, stylistId, date, time, customerName, phone } = input;
   if (!getService(serviceId)) {
     return { ok: false, reason: 'unknown-service' };
   }
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date || '') || Number.isNaN(Date.parse(date))) {
     return { ok: false, reason: 'invalid-date' };
   }
-  if (!availableSlots(serviceId, date, bookings).includes(time)) {
+  if (stylistId) {
+    const stylist = getStylist(stylistId);
+    if (!stylist) {
+      return { ok: false, reason: 'unknown-stylist' };
+    }
+    if (!stylist.services.includes(serviceId) || isStylistOff(stylist, date)) {
+      return { ok: false, reason: 'stylist-unavailable' };
+    }
+  }
+  if (!availableSlots(serviceId, date, bookings, stylistId).includes(time)) {
     return { ok: false, reason: 'slot-unavailable' };
   }
   if (!customerName || !customerName.trim()) {
@@ -36,7 +52,9 @@ export function validateBooking(input, bookings) {
 // the validation failure unchanged — the caller checks `ok` and
 // never has to catch. The booking list is treated as immutable:
 // a new array is returned, the old one is untouched, so React
-// state updates stay predictable.
+// state updates stay predictable. The booking stores the stylist,
+// so the slot stays that stylist's and the booking list can show
+// who the customer is seeing.
 export function createBooking(input, bookings) {
   const validation = validateBooking(input, bookings);
   if (!validation.ok) return validation;
@@ -44,6 +62,7 @@ export function createBooking(input, bookings) {
   const booking = {
     id: nextId,
     serviceId: input.serviceId,
+    stylistId: input.stylistId || null,
     date: input.date,
     time: input.time,
     customerName: input.customerName.trim(),
