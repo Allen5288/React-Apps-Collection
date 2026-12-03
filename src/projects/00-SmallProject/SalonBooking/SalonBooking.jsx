@@ -9,12 +9,23 @@
 // localStorage (storage.js, commit 2): closing the tab no longer
 // wipes the book. The stylist picker (commit 3) lists only the
 // stylists who offer the chosen service and are not off that day.
+// The booking summary (commit 4, summary.js) is derived from the
+// same bookings list — one line per booking, the total price, the
+// total chair time, and a per-stylist breakdown.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { SERVICES } from './services.js';
 import { getStylist, stylistsForService } from './stylists.js';
 import { availableSlots } from './slots.js';
 import { createBooking, cancelBooking } from './booking.js';
 import { loadBookings, saveBookings } from './storage.js';
+import {
+  bookingSummaryLines,
+  totalPriceAud,
+  totalDurationMinutes,
+  breakdownByStylist,
+  formatPriceAud,
+  formatMinutes,
+} from './summary.js';
 
 const REASONS = {
   'unknown-service': 'That service is not on the menu.',
@@ -72,6 +83,20 @@ export default function SalonBooking() {
   const slots = useMemo(
     () => (date && effectiveStylistId ? availableSlots(serviceId, date, bookings, effectiveStylistId) : []),
     [serviceId, date, bookings, effectiveStylistId],
+  );
+
+  // The summary is derived from the same bookings list the slot
+  // list comes from, so it can never disagree with the book — a
+  // booking that is cancelled disappears from the summary with it.
+  // The totals are recomputed only when the bookings change.
+  const summary = useMemo(
+    () => ({
+      lines: bookingSummaryLines(bookings),
+      totalPrice: totalPriceAud(bookings),
+      totalMinutes: totalDurationMinutes(bookings),
+      breakdown: breakdownByStylist(bookings),
+    }),
+    [bookings],
   );
 
   const service = SERVICES.find((item) => item.id === serviceId);
@@ -170,6 +195,31 @@ export default function SalonBooking() {
             </li>
           ))}
         </ul>
+      )}
+      <h2>Booking summary</h2>
+      {bookings.length === 0 ? (
+        <p>No bookings yet — the summary appears once the first booking is made.</p>
+      ) : (
+        <>
+          <ul>
+            {summary.lines.map((line, index) => (
+              <li key={bookings[index].id}>{line}</li>
+            ))}
+          </ul>
+          <p>
+            {bookings.length} {bookings.length === 1 ? 'booking' : 'bookings'} — total{' '}
+            {formatPriceAud(summary.totalPrice)} — {formatMinutes(summary.totalMinutes)} in the chair.
+          </p>
+          <h3>By stylist</h3>
+          <ul>
+            {summary.breakdown.map((entry) => (
+              <li key={entry.stylistId ?? 'any'}>
+                {entry.stylistName}: {entry.count} {entry.count === 1 ? 'booking' : 'bookings'} —{' '}
+                {formatPriceAud(entry.totalPriceAud)} — {formatMinutes(entry.totalMinutes)}
+              </li>
+            ))}
+          </ul>
+        </>
       )}
     </div>
   );
