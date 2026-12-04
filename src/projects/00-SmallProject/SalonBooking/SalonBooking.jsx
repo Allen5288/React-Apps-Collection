@@ -11,13 +11,21 @@
 // stylists who offer the chosen service and are not off that day.
 // The booking summary (commit 4, summary.js) is derived from the
 // same bookings list — one line per booking, the total price, the
-// total chair time, and a per-stylist breakdown.
+// total chair time, and a per-stylist breakdown. The demo seed
+// (commit 5, seedDemo.js) loads three sample bookings for today and
+// tomorrow, and clears only those — the screen can be shown without
+// typing bookings in by hand.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { SERVICES } from './services.js';
 import { getStylist, stylistsForService } from './stylists.js';
 import { availableSlots } from './slots.js';
 import { createBooking, cancelBooking } from './booking.js';
 import { loadBookings, saveBookings } from './storage.js';
+import {
+  seedDemoBookings,
+  clearDemoBookings,
+  isDemoBooking,
+} from './seedDemo.js';
 import {
   bookingSummaryLines,
   totalPriceAud,
@@ -53,6 +61,11 @@ export default function SalonBooking() {
   );
   const [message, setMessage] = useState('');
   const firstRender = useRef(true);
+  // The summary heading, focused after a booking so a screen reader
+  // (and a keyboard user) lands on the updated summary instead of
+  // staying on the form. tabIndex={-1} makes it focusable without
+  // adding it to the tab order.
+  const summaryRef = useRef(null);
 
   // Save on every change, except the first render: saving the
   // just-loaded list back would overwrite a corrupt entry with an
@@ -100,6 +113,7 @@ export default function SalonBooking() {
   );
 
   const service = SERVICES.find((item) => item.id === serviceId);
+  const hasDemoBookings = bookings.some(isDemoBooking);
 
   function handleBook(event) {
     event.preventDefault();
@@ -116,6 +130,9 @@ export default function SalonBooking() {
     setMessage(
       `Booked: ${service.name} with ${stylist ? stylist.name : 'your stylist'} on ${date} at ${time} for ${customerName}.`,
     );
+    // The summary has just changed: move focus to it so the
+    // confirmation is announced and the new booking is visible.
+    summaryRef.current?.focus();
   }
 
   function handleCancel(bookingId) {
@@ -124,6 +141,31 @@ export default function SalonBooking() {
       setBookings(result.bookings);
       setMessage('Booking cancelled — the slot is free again.');
     }
+  }
+
+  // Demo data: three sample bookings for today and tomorrow
+  // (seedDemo.js). Loading twice never duplicates, and a real
+  // booking in a demo slot is left alone — see seedDemo.js.
+  function handleLoadDemo() {
+    const result = seedDemoBookings(bookings);
+    setBookings(result.bookings);
+    if (result.added === 0) {
+      setMessage('Demo bookings are already in the book.');
+    } else {
+      setMessage(
+        `Loaded ${result.added} demo booking${result.added === 1 ? '' : 's'} for today and tomorrow — clear them with "Clear demo data" when you are done.`,
+      );
+    }
+  }
+
+  function handleClearDemo() {
+    const result = clearDemoBookings(bookings);
+    setBookings(result.bookings);
+    setMessage(
+      result.removed === 0
+        ? 'No demo bookings to clear.'
+        : `Cleared ${result.removed} demo booking${result.removed === 1 ? '' : 's'} — your other bookings are untouched.`,
+    );
   }
 
   return (
@@ -181,9 +223,15 @@ export default function SalonBooking() {
         </label>
         <button type="submit">Book</button>
       </form>
-      {message && <p>{message}</p>}
+      {message && <p aria-live="polite">{message}</p>}
       <h2>Bookings</h2>
       <p>Bookings are saved on this device — closing the tab keeps them.</p>
+      <p>
+        <button type="button" onClick={handleLoadDemo}>Try demo data</button>
+        {hasDemoBookings && (
+          <button type="button" onClick={handleClearDemo}>Clear demo data</button>
+        )}
+      </p>
       {bookings.length === 0 ? (
         <p>No bookings yet.</p>
       ) : (
@@ -196,11 +244,11 @@ export default function SalonBooking() {
           ))}
         </ul>
       )}
-      <h2>Booking summary</h2>
+      <h2 ref={summaryRef} tabIndex={-1}>Booking summary</h2>
       {bookings.length === 0 ? (
         <p>No bookings yet — the summary appears once the first booking is made.</p>
       ) : (
-        <>
+        <section aria-live="polite">
           <ul>
             {summary.lines.map((line, index) => (
               <li key={bookings[index].id}>{line}</li>
@@ -219,7 +267,7 @@ export default function SalonBooking() {
               </li>
             ))}
           </ul>
-        </>
+        </section>
       )}
     </div>
   );
