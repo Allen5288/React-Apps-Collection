@@ -1,0 +1,219 @@
+// CafeOrderBoard.jsx — the order board screen for the cafe case.
+//
+// The counter takes an order (menu items with quantities), the
+// order joins the queue, and the board shows it moving through
+// new -> preparing -> ready -> collected. The component holds no
+// order rules itself — it calls menu.js / orders.js for everything,
+// so the rules stay testable without rendering anything (see the
+// tests). State is kept in one place (orders) and the day takings
+// are derived from it, so the screen can never disagree with the
+// board about what the day has taken.
+//
+// Orders persist in localStorage under one versioned key, so a
+// refresh mid-service does not wipe the queue. The load/save
+// helpers mirror SalonBooking's storage.js: a corrupt entry loads
+// as an empty list and is left in place, and a failed save returns
+// false instead of throwing.
+import { useEffect, useRef, useState } from 'react';
+import { MENU } from './menu.js';
+import {
+  createOrder,
+  advanceOrder,
+  cancelOrder,
+  dayTakings,
+  orderTotal,
+  formatPriceCents,
+} from './orders.js';
+
+const STORAGE_KEY = 'cafe-orders-v1';
+
+function loadOrders(storage) {
+  if (!storage) return [];
+  let raw;
+  try {
+    raw = storage.getItem(STORAGE_KEY);
+  } catch {
+    return [];
+  }
+  if (raw === null || raw === undefined) return [];
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(parsed)) return [];
+  return parsed.filter(
+    (order) => order && typeof order === 'object' && typeof order.id === 'number',
+  );
+}
+
+function saveOrders(storage, orders) {
+  if (!storage) return false;
+  try {
+    storage.setItem(STORAGE_KEY, JSON.stringify(orders));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const REASONS = {
+  'empty-order': 'Add at least one item before placing the order.',
+  'unknown-menu-item': 'That item is not on the menu.',
+  'invalid-qty': 'Quantities must be whole numbers of 1 or more.',
+  'order-not-found': 'That order is no longer on the board.',
+  'already-collected': 'That order is already collected.',
+  'cannot-cancel': 'That order can no longer be cancelled — it is ready or collected.',
+};
+
+export default function CafeOrderBoard() {
+  // The order being built at the counter: [{ menuId, qty }].
+  const [builder, setBuilder] = useState([]);
+  const [orders, setOrders] = useState(() =>
+    loadOrders(typeof window !== 'undefined' ? window.localStorage : null),
+  );
+  const [message, setMessage] = useState('');
+
+  const firstRender = useRef(true);
+
+  // Save on every change, except the first render: saving the
+  // just-loaded list back would overwrite a corrupt entry with an
+  // empty one before anyone has had a chance to look at it.
+  useEffect(() => {
+    if (firstRender.current) {
+      firstRender.current = false;
+      return;
+    }
+    if (typeof window !== 'undefined') {
+      saveOrders(window.localStorage, orders);
+    }
+  }, [orders]);
+
+  function addToBuilder(menuId) {
+    setBuilder((current) => {
+      const found = current.find((line) => line.menuId === menuId);
+      if (found) {
+        return current.map((line) =>
+          line.menuId === menuId ? { ...line, qty: line.qty + 1 } : line,
+        );
+      }
+      return [...current, { menuId, qty: 1 }];
+    });
+  }
+
+  function changeQty(menuId, delta) {
+    setBuilder((current) =>
+      current
+        .map((line) =>
+          line.menuId === menuId ? { ...line, qty: line.qty + delta } : line,
+        )
+        .filter((line) => line.qty > 0),
+    );
+  }
+
+  function handlePlaceOrder() {
+    const result = createOrder({ items: builder }, orders);
+    if (!result.ok) {
+      setMessage(REASONS[result.reason] || 'Order failed.');
+      return;
+    }
+    setOrders(result.orders);
+    setBuilder([]);
+    setMessage(
+      `Order #${result.order.id} placed — ${formatPriceCents(result.order.total_cents)}.`,
+    );
+  }
+
+  function handleAdvance(orderId) {
+    const result = advanceOrder(orderId, orders);
+    if (result.ok) {
+      setOrders(result.orders);
+      setMessage(`Order #${orderId} is now ${result.order.status}.`);
+    } else {
+      setMessage(REASONS[result.reason] || 'Could not advance that order.');
+    }
+  }
+
+  function handleCancel(orderId) {
+    const result = cancelOrder(orderId, orders);
+    if (result.ok) {
+      setOrders(result.orders);
+      setMessage(`Order #${orderId} cancelled.`);
+    } else {
+      setMessage(REASONS[result.reason] || 'Could not cancel that order.');
+    }
+  }
+
+  const builderTotal = orderTotal({
+    items: builder.map((line) => {
+      const item = MENU.find((menuItem) => menuItem.id === line.menuId);
+      return { price_cents: item ? item.price_cents : 0, qty: line.qty };
+    }),
+  });
+
+  return (
+    <div>
+      <h1>Cafe Order Board</h1>
+      <p>Take an order, watch it move through the queue, count the day at close.</p>
+
+      <h2>Menu</h2>
+      <ul>
+        {MENU.map((item) => (
+          <li key={item.id}>
+            {item.name} — {formatPriceCents(item.price_cents)} ({item.category})
+            <button type="button" onClick={() => addToBuilder(item.id)}>Add</button>
+          </li>
+        ))}
+      </ul>
+
+      <h2>Current order</h2>
+      {builder.length === 0 ? (
+        <p>No items yet — add from the menu.</p>
+      ) : (
+        <div>
+          <ul>
+            {builder.map((line) => {
+              const item = MENU.find((menuItem) => menuItem.id === line.menuId);
+              return (
+                <li key={line.menuId}>
+                  {item.name} — {formatPriceCents(item.price_cents)} x {line.qty}
+                  <button type="button" onClick={() => changeQty(line.menuId, -1)}>-</button>
+                  <button type="button" onClick={() => changeQty(line.menuId, 1)}>+</button>
+                </li>
+              );
+            })}
+          </ul>
+          <p>Total: {formatPriceCents(builderTotal)}</p>
+          <button type="button" onClick={handlePlaceOrder}>Place order</button>
+        </div>
+      )}
+
+      {message && <p aria-live="polite">{message}</p>}
+
+      <h2>Order queue</h2>
+      <p>Orders are saved on this device — closing the tab keeps the queue.</p>
+      {orders.length === 0 ? (
+        <p>No orders yet.</p>
+      ) : (
+        <ul>
+          {orders.map((order) => (
+            <li key={order.id}>
+              #{order.id} — {order.status} —{' '}
+              {order.items.map((line) => `${line.name} x ${line.qty}`).join(', ')} —{' '}
+              {formatPriceCents(order.total_cents)}
+              <button type="button" onClick={() => handleAdvance(order.id)}>Advance</button>
+              <button type="button" onClick={() => handleCancel(order.id)}>Cancel</button>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      <h2>Day takings</h2>
+      <p>
+        {formatPriceCents(dayTakings(orders))} from collected orders
+        {' '}({orders.filter((order) => order.status === 'collected').length} collected).
+      </p>
+    </div>
+  );
+}

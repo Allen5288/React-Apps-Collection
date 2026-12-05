@@ -1,0 +1,120 @@
+// orders.js — the order rules for CafeOrderBoard, with no UI and
+// no network. Kept pure (plain functions, no React) so the rules
+// can be tested with node --test and reused by any front end — the
+// same shape as the SalonBooking case in this repo, so the two
+// cases can be compared side by side.
+//
+// An order is { id, items, total_cents, status, createdAt }. Each
+// line is a snapshot of the menu at order time — { menuId, name,
+// price_cents, qty } — so a later menu change never rewrites what
+// a customer was charged. Money is in CENTS everywhere (see
+// menu.js); totals are integer sums, never float maths.
+//
+// The status flow is one way: new -> preparing -> ready ->
+// collected. Collected is terminal: the order has left the counter
+// and can no longer move or be cancelled. A cancelled order is
+// removed from the list (there is no "cancelled" status to show on
+// the board), and only a new or preparing order can be cancelled —
+// once an order is ready, the food is made and the sale stands.
+//
+// Every failure returns a named reason, not a thrown error, so the
+// UI can show the right message for each one instead of a generic
+// "something went wrong". The order list is treated as immutable:
+// a new array is returned, the old one is untouched, so React state
+// updates stay predictable.
+import { getMenuItem } from './menu.js';
+
+export const STATUS_FLOW = ['new', 'preparing', 'ready', 'collected'];
+
+// Formats a cents amount for the screen only — the only place
+// dollars appear. The stored value stays in cents.
+export function formatPriceCents(cents) {
+  return `$${(cents / 100).toFixed(2)}`;
+}
+
+// The total of an order, in cents, from its lines. Recomputed from
+// the lines rather than trusting a stored total, so the two can
+// never disagree.
+export function orderTotal(order) {
+  return order.items.reduce((sum, line) => sum + line.price_cents * line.qty, 0);
+}
+
+function validateItems(items) {
+  if (!Array.isArray(items) || items.length === 0) {
+    return { ok: false, reason: 'empty-order' };
+  }
+  for (const item of items) {
+    if (!item || !getMenuItem(item.menuId)) {
+      return { ok: false, reason: 'unknown-menu-item' };
+    }
+    if (!Number.isInteger(item.qty) || item.qty <= 0) {
+      return { ok: false, reason: 'invalid-qty' };
+    }
+  }
+  return { ok: true };
+}
+
+// Creates the order (with an id) when valid, otherwise returns the
+// validation failure unchanged — the caller checks `ok` and never
+// has to catch. Lines are snapshots of the menu at order time.
+export function createOrder({ items }, orders) {
+  const validation = validateItems(items);
+  if (!validation.ok) return validation;
+  const nextId = orders.reduce((max, order) => Math.max(max, order.id), 0) + 1;
+  const orderLines = items.map((item) => {
+    const menuItem = getMenuItem(item.menuId);
+    return {
+      menuId: menuItem.id,
+      name: menuItem.name,
+      price_cents: menuItem.price_cents,
+      qty: item.qty,
+    };
+  });
+  const order = {
+    id: nextId,
+    items: orderLines,
+    total_cents: orderLines.reduce((sum, line) => sum + line.price_cents * line.qty, 0),
+    status: 'new',
+    createdAt: new Date().toISOString(),
+  };
+  return { ok: true, order, orders: [...orders, order] };
+}
+
+// Moves an order one step along the flow: new -> preparing ->
+// ready -> collected. Collected is terminal, so advancing it is a
+// named failure rather than a silent no-op.
+export function advanceOrder(orderId, orders) {
+  const found = orders.find((order) => order.id === orderId);
+  if (!found) return { ok: false, reason: 'order-not-found' };
+  const currentIndex = STATUS_FLOW.indexOf(found.status);
+  if (currentIndex === STATUS_FLOW.length - 1) {
+    return { ok: false, reason: 'already-collected' };
+  }
+  const updated = { ...found, status: STATUS_FLOW[currentIndex + 1] };
+  return {
+    ok: true,
+    order: updated,
+    orders: orders.map((order) => (order.id === orderId ? updated : order)),
+  };
+}
+
+// Cancelling removes the order from the board. Only a new or
+// preparing order can be cancelled — once it is ready the food is
+// made, and once collected it has left the counter.
+export function cancelOrder(orderId, orders) {
+  const found = orders.find((order) => order.id === orderId);
+  if (!found) return { ok: false, reason: 'order-not-found' };
+  if (found.status !== 'new' && found.status !== 'preparing') {
+    return { ok: false, reason: 'cannot-cancel' };
+  }
+  return { ok: true, orders: orders.filter((order) => order.id !== orderId) };
+}
+
+// The day's takings, in cents: the sum of collected orders only.
+// An order still on the board has not been paid for yet (or at
+// least has not left the counter), so it does not count.
+export function dayTakings(orders) {
+  return orders
+    .filter((order) => order.status === 'collected')
+    .reduce((sum, order) => sum + order.total_cents, 0);
+}
