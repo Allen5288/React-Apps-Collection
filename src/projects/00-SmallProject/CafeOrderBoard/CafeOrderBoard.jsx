@@ -14,6 +14,13 @@
 // helpers mirror SalonBooking's storage.js: a corrupt entry loads
 // as an empty list and is left in place, and a failed save returns
 // false instead of throwing.
+//
+// The queue can be filtered by status and searched by item name
+// or order number. Both are derived from orders on every render —
+// the stored list is never reordered or trimmed — and the board
+// order is ready first, then preparing, then new, then collected,
+// oldest first within a status, so the order the counter needs
+// next is always at the top.
 import { useEffect, useRef, useState } from 'react';
 import { MENU } from './menu.js';
 import {
@@ -23,6 +30,9 @@ import {
   dayTakings,
   orderTotal,
   formatPriceCents,
+  filterByStatus,
+  searchOrders,
+  sortQueue,
 } from './orders.js';
 
 const STORAGE_KEY = 'cafe-orders-v1';
@@ -67,6 +77,8 @@ const REASONS = {
   'cannot-cancel': 'That order can no longer be cancelled — it is ready or collected.',
 };
 
+const STATUS_FILTERS = ['all', 'new', 'preparing', 'ready', 'collected'];
+
 export default function CafeOrderBoard() {
   // The order being built at the counter: [{ menuId, qty }].
   const [builder, setBuilder] = useState([]);
@@ -74,6 +86,9 @@ export default function CafeOrderBoard() {
     loadOrders(typeof window !== 'undefined' ? window.localStorage : null),
   );
   const [message, setMessage] = useState('');
+  // Queue view only — filtering and searching never change orders.
+  const [statusFilter, setStatusFilter] = useState('all');
+  const [searchQuery, setSearchQuery] = useState('');
 
   const firstRender = useRef(true);
 
@@ -152,6 +167,14 @@ export default function CafeOrderBoard() {
     }),
   });
 
+  // What the board shows: filtered by status, searched by item
+  // or order number, then put in board order (ready first).
+  // Derived from orders on every render — orders itself is never
+  // reordered or trimmed by the filter or the search.
+  const visibleOrders = sortQueue(
+    searchOrders(filterByStatus(orders, statusFilter), searchQuery),
+  );
+
   return (
     <div>
       <h1>Cafe Order Board</h1>
@@ -193,20 +216,49 @@ export default function CafeOrderBoard() {
 
       <h2>Order queue</h2>
       <p>Orders are saved on this device — closing the tab keeps the queue.</p>
+      <div>
+        <label htmlFor="cafe-order-search">Search orders</label>
+        <input
+          id="cafe-order-search"
+          type="search"
+          value={searchQuery}
+          onChange={(event) => setSearchQuery(event.target.value)}
+          placeholder="Item name or order number, e.g. latte or #3"
+        />
+      </div>
+      <div role="group" aria-label="Filter orders by status">
+        {STATUS_FILTERS.map((status) => (
+          <button
+            key={status}
+            type="button"
+            aria-pressed={statusFilter === status}
+            onClick={() => setStatusFilter(status)}
+          >
+            {status === 'all' ? 'All' : status}
+          </button>
+        ))}
+      </div>
       {orders.length === 0 ? (
         <p>No orders yet.</p>
+      ) : visibleOrders.length === 0 ? (
+        <p>No orders match that filter or search.</p>
       ) : (
-        <ul>
-          {orders.map((order) => (
-            <li key={order.id}>
-              #{order.id} — {order.status} —{' '}
-              {order.items.map((line) => `${line.name} x ${line.qty}`).join(', ')} —{' '}
-              {formatPriceCents(order.total_cents)}
-              <button type="button" onClick={() => handleAdvance(order.id)}>Advance</button>
-              <button type="button" onClick={() => handleCancel(order.id)}>Cancel</button>
-            </li>
-          ))}
-        </ul>
+        <div>
+          <p>
+            Showing {visibleOrders.length} of {orders.length} orders.
+          </p>
+          <ul>
+            {visibleOrders.map((order) => (
+              <li key={order.id}>
+                #{order.id} — {order.status} —{' '}
+                {order.items.map((line) => `${line.name} x ${line.qty}`).join(', ')} —{' '}
+                {formatPriceCents(order.total_cents)}
+                <button type="button" onClick={() => handleAdvance(order.id)}>Advance</button>
+                <button type="button" onClick={() => handleCancel(order.id)}>Cancel</button>
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
 
       <h2>Day takings</h2>

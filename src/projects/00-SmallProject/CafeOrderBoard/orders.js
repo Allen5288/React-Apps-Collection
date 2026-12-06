@@ -110,6 +110,54 @@ export function cancelOrder(orderId, orders) {
   return { ok: true, orders: orders.filter((order) => order.id !== orderId) };
 }
 
+// The board order for the queue: the orders the counter needs
+// next come first — ready to hand over, then being made, then
+// new, and collected last (they have left the counter but stay
+// listed until the day is closed). Within a status, oldest first,
+// so nothing waits behind a newer order.
+const QUEUE_ORDER = ['ready', 'preparing', 'new', 'collected'];
+
+// Keeps only the orders in one status. 'all' keeps the whole
+// board (as a new array, so the caller can sort it freely). An
+// unknown status matches nothing rather than everything, so a
+// typo in a filter can never silently show the full board.
+export function filterByStatus(orders, status) {
+  if (status === 'all') return [...orders];
+  if (!STATUS_FLOW.includes(status)) return [];
+  return orders.filter((order) => order.status === status);
+}
+
+// Finds orders by what the customer ordered, or by order number:
+// "flat" finds every Flat White, "3" (or "#3") finds order #3.
+// The search is case-insensitive and matches part of an item
+// name. An empty or blank query returns the whole list, so
+// clearing the search box restores the board instead of emptying
+// it. Orders carry no customer name (see the file header), so
+// there is nothing to search by name — item name and order
+// number are what the counter actually asks for.
+export function searchOrders(orders, query) {
+  const needle =
+    typeof query === 'string' ? query.trim().toLowerCase().replace(/^#/, '') : '';
+  if (needle === '') return [...orders];
+  return orders.filter((order) => {
+    if (/^\d+$/.test(needle) && String(order.id) === needle) return true;
+    return order.items.some((line) => line.name.toLowerCase().includes(needle));
+  });
+}
+
+// Returns the queue in board order (see QUEUE_ORDER): ready
+// first, then preparing, then new, then collected, oldest first
+// within a status (createdAt, then id as a tie-break). The input
+// array is not changed — a new array is returned.
+export function sortQueue(orders) {
+  return [...orders].sort((a, b) => {
+    const byStatus = QUEUE_ORDER.indexOf(a.status) - QUEUE_ORDER.indexOf(b.status);
+    if (byStatus !== 0) return byStatus;
+    if (a.createdAt !== b.createdAt) return a.createdAt < b.createdAt ? -1 : 1;
+    return a.id - b.id;
+  });
+}
+
 // The day's takings, in cents: the sum of collected orders only.
 // An order still on the board has not been paid for yet (or at
 // least has not left the counter), so it does not count.
