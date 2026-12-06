@@ -10,6 +10,9 @@ import {
   dayTakings,
   orderTotal,
   formatPriceCents,
+  filterByStatus,
+  searchOrders,
+  sortQueue,
 } from './orders.js';
 
 // 2 x flat white (550c) + 1 x banana bread (750c) = 1850c exactly.
@@ -158,4 +161,128 @@ test('advanceOrder does not mutate the input order or array', () => {
   assert.equal(result.order.status, 'preparing');
   assert.notEqual(result.orders, before);
   assert.notEqual(result.order, before[0]);
+});
+
+// --- Day 2: queue filters + search ------------------------------------
+
+// A small board to filter, search and sort: one order per status,
+// with known items and fixed creation times so sort order is
+// deterministic. #1 new (flat white, 07:00), #2 preparing (oat
+// latte, 06:00 — older than #1), #3 ready (banana bread, 08:00),
+// #4 collected (long black, 09:00).
+function makeBoard() {
+  const first = createOrder({ items: [{ menuId: 'flat-white', qty: 1 }] }, []);
+  const second = createOrder({ items: [{ menuId: 'oat-latte', qty: 2 }] }, first.orders);
+  const third = createOrder({ items: [{ menuId: 'banana-bread', qty: 1 }] }, second.orders);
+  const fourth = createOrder({ items: [{ menuId: 'long-black', qty: 1 }] }, third.orders);
+  let orders = fourth.orders;
+  orders = advanceOrder(2, orders).orders;
+  orders = advanceOrder(3, orders).orders;
+  orders = advanceOrder(3, orders).orders;
+  for (let i = 0; i < 3; i += 1) {
+    orders = advanceOrder(4, orders).orders;
+  }
+  const createdAt = {
+    1: '2026-12-07T07:00:00.000Z',
+    2: '2026-12-07T06:00:00.000Z',
+    3: '2026-12-07T08:00:00.000Z',
+    4: '2026-12-07T09:00:00.000Z',
+  };
+  return orders.map((order) => ({ ...order, createdAt: createdAt[order.id] }));
+}
+
+function orderIds(orders) {
+  return orders.map((order) => order.id);
+}
+
+test('filterByStatus keeps only the matching status', () => {
+  const board = makeBoard();
+  assert.deepEqual(orderIds(filterByStatus(board, 'ready')), [3]);
+  assert.deepEqual(orderIds(filterByStatus(board, 'new')), [1]);
+  assert.deepEqual(orderIds(filterByStatus(board, 'collected')), [4]);
+});
+
+test("filterByStatus 'all' returns every order as a new array", () => {
+  const board = makeBoard();
+  const result = filterByStatus(board, 'all');
+  assert.deepEqual(orderIds(result), [1, 2, 3, 4]);
+  assert.notEqual(result, board);
+});
+
+test('filterByStatus with an unknown status returns empty', () => {
+  assert.deepEqual(filterByStatus(makeBoard(), 'cancelled'), []);
+  assert.deepEqual(filterByStatus(makeBoard(), 'queued'), []);
+});
+
+test('filterByStatus does not mutate the input array', () => {
+  const board = makeBoard();
+  const before = JSON.stringify(board);
+  filterByStatus(board, 'ready');
+  assert.equal(JSON.stringify(board), before);
+});
+
+test('searchOrders with an empty query returns all orders', () => {
+  const board = makeBoard();
+  assert.deepEqual(orderIds(searchOrders(board, '')), [1, 2, 3, 4]);
+  assert.notEqual(searchOrders(board, ''), board);
+});
+
+test('searchOrders with a blank query returns all orders', () => {
+  assert.deepEqual(orderIds(searchOrders(makeBoard(), '   ')), [1, 2, 3, 4]);
+});
+
+test('searchOrders matches item names case-insensitively', () => {
+  const board = makeBoard();
+  assert.deepEqual(orderIds(searchOrders(board, 'LATTE')), [2]);
+  assert.deepEqual(orderIds(searchOrders(board, 'oat latte')), [2]);
+});
+
+test('searchOrders matches part of an item name', () => {
+  const board = makeBoard();
+  assert.deepEqual(orderIds(searchOrders(board, 'flat')), [1]);
+  assert.deepEqual(orderIds(searchOrders(board, 'bread')), [3]);
+});
+
+test('searchOrders finds an order by number, with or without #', () => {
+  const board = makeBoard();
+  assert.deepEqual(orderIds(searchOrders(board, '3')), [3]);
+  assert.deepEqual(orderIds(searchOrders(board, '#4')), [4]);
+});
+
+test('searchOrders with no match returns empty', () => {
+  const board = makeBoard();
+  assert.deepEqual(searchOrders(board, 'unicorn'), []);
+  assert.deepEqual(searchOrders(board, '99'), []);
+});
+
+test('searchOrders does not mutate the input array', () => {
+  const board = makeBoard();
+  const before = JSON.stringify(board);
+  searchOrders(board, 'latte');
+  assert.equal(JSON.stringify(board), before);
+});
+
+test('sortQueue puts ready first, then preparing, new, collected', () => {
+  assert.deepEqual(orderIds(sortQueue(makeBoard())), [3, 2, 1, 4]);
+});
+
+test('sortQueue is oldest first within a status', () => {
+  const board = makeBoard();
+  // A second new order, placed at 06:30 — older than #1 (07:00),
+  // so it must come first among the new orders.
+  const extra = createOrder({ items: [{ menuId: 'flat-white', qty: 1 }] }, board);
+  const orders = [
+    ...board,
+    { ...extra.order, createdAt: '2026-12-07T06:30:00.000Z' },
+  ];
+  assert.deepEqual(orderIds(sortQueue(orders)), [3, 2, 5, 1, 4]);
+});
+
+test('sortQueue does not mutate the input and handles an empty list', () => {
+  const board = makeBoard();
+  const before = JSON.stringify(board);
+  const result = sortQueue(board);
+  assert.equal(JSON.stringify(board), before);
+  assert.notEqual(result, board);
+  assert.deepEqual(sortQueue([]), []);
 });
