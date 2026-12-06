@@ -29,7 +29,6 @@ import DebouncedSearch from "./projects/00-SmallProject/DebouncedSearch/Debounce
 import SalonBooking from "./projects/00-SmallProject/SalonBooking/SalonBooking.jsx";
 import ShopCatalogue from "./projects/00-SmallProject/ShopCatalogue/ShopCatalogue.jsx";
 
-// sk-3f34203aba5c49c98ed87834e63f48ea
 export default function App() {
   // Always use /React-Apps-Collection as basename for both development and production
   const basename = "/React-Apps-Collection/";
