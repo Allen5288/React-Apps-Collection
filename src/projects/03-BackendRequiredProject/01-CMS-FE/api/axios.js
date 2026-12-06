@@ -1,8 +1,11 @@
 import axios from 'axios';
+import { getApiBaseUrl } from '../../apiConfig';
+
+const resolvedBase = getApiBaseUrl();
 
 // Create axios instance with base configuration
 const api = axios.create({
-  baseURL: 'http://localhost:5000/api/v1',
+  baseURL: resolvedBase ? `${resolvedBase}/api/v1` : '/api/v1',
   timeout: 10000, // 10 seconds timeout
 });
 

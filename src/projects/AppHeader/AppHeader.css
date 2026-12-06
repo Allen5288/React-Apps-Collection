@@ -1,34 +1,101 @@
 .app-header {
-  background-color: #5cc7ba; /* 深青色，符合现有的颜色方案 */
-  color: #ffffff;
-  padding: 8px 10px;
-  text-align: center;
-  box-shadow: 0 4px 8px rgba(0, 0, 0, 0.1);
+  position: sticky;
+  top: 0;
+  z-index: 50;
+  background: rgba(246, 246, 241, 0.92);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border-bottom: 1px solid #dddcd2;
+  color: #121613;
+  font-family: "Public Sans", system-ui, -apple-system, sans-serif;
 }
 
 .app-header-content {
+  max-width: 1140px;
+  margin: 0 auto;
+  padding: 10px 20px;
   display: flex;
   align-items: center;
-  justify-content: center;
-  position: relative;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
 }
 
-.back-button {
-  position: absolute;
-  left: 10px;
-  background-color: #4db6ac; /* 与按钮一致的浅青色 */
-  color: #ffffff;
-  padding: 2px 10px;
-  border-radius: 5px;
+.app-header-left,
+.app-header-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.app-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
   text-decoration: none;
-  transition: background-color 0.3s ease;
+  color: #121613;
+  font-weight: 800;
+  letter-spacing: -0.015em;
 }
 
-.back-button:hover {
-  background-color: #80cbc4;
+.app-mark {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  background: #121613;
+  color: #f6f6f1;
+  display: grid;
+  place-items: center;
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 12px;
+  font-weight: 600;
 }
 
-.app-header h1 {
-  margin: 0;
-  font-size: 1rem;
+.app-brand-title {
+  font-size: 15.5px;
+}
+
+.header-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid #c6c4b8;
+  background: #ffffff;
+  color: #3a443d;
+  font-size: 13px;
+  font-weight: 700;
+  text-decoration: none;
+  min-height: 34px;
+  transition: background 0.15s ease;
+}
+
+.header-pill:hover {
+  background: #eeeee6;
+  color: #121613;
+  text-decoration: none;
+}
+
+.header-pill-accent {
+  background: #dff0e8;
+  color: #0a6b4f;
+  border-color: rgba(10, 107, 79, 0.35);
+}
+
+.header-pill-accent:hover {
+  background: #cde7da;
+  color: #07523c;
+}
+
+.header-pill-dark {
+  background: #121613;
+  color: #f6f6f1;
+  border-color: #121613;
+}
+
+.header-pill-dark:hover {
+  background: #272f29;
+  color: #ffffff;
 }

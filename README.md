@@ -1,5 +1,7 @@
 # React Apps Collection
 
+> **Live Interactive Showcase:** [allen5288.github.io/React-Apps-Collection](https://allen5288.github.io/React-Apps-Collection/) · **Main Portfolio:** [allen5288.github.io](https://allen5288.github.io/)
+
 A comprehensive collection of React applications ranging from small
 components to medium-sized projects, showcasing various React concepts, hooks, patterns, and libraries.
 
@@ -12,8 +14,12 @@ It contains multiple React applications organized by complexity level, from smal
 
 The project is organized into different categories based on complexity:
 
-### Small Projects (`00-SmallProject`)
+### Small Projects & Daily Builds (`00-SmallProject`)
 
+- **SalonBooking**: Service & stylist appointment booking app with slot validation and demo seed
+- **ShopCatalogue**: Ponds & Pine homewares catalogue, cart, pickup checkout, and order tracking
+- **CafeOrderBoard**: Kitchen order queue board with state transitions and daily takings
+- **DebouncedSearch**: Custom `useDebounce` hook + `AbortController` search demo
 - **CodeCompare**: Code comparison utility
 - **CurrencyExchange**: Currency conversion application  
 - **InvestmentCalculator**: Tool for calculating investment returns

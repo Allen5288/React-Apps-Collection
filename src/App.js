@@ -24,6 +24,10 @@ import CMS from "./projects/03-BackendRequiredProject/01-CMS-FE/CMS.jsx";
 import ImageUpload from "./projects/03-BackendRequiredProject/02-ImageUploadApp/ImageUpload.jsx";
 import ReduxLoginApp from "./projects/01-MiddleProject/07-ReduxLoginApp/ReduxLoginApp.jsx";
 import ProductManagementApp from "./projects/03-BackendRequiredProject/03-ProductManagementApp/ProductManagementApp.jsx";
+import CafeOrderBoard from "./projects/00-SmallProject/CafeOrderBoard/CafeOrderBoard.jsx";
+import DebouncedSearch from "./projects/00-SmallProject/DebouncedSearch/DebouncedSearch.jsx";
+import SalonBooking from "./projects/00-SmallProject/SalonBooking/SalonBooking.jsx";
+import ShopCatalogue from "./projects/00-SmallProject/ShopCatalogue/ShopCatalogue.jsx";
 
 // sk-3f34203aba5c49c98ed87834e63f48ea
 export default function App() {
@@ -36,6 +40,10 @@ export default function App() {
       <Routes>
         <Route path="/" element={<ReactIntro />} />
         <Route path="/home" element={<Home />} />
+        <Route path="/salonBooking" element={<SalonBooking />} />
+        <Route path="/shopCatalogue" element={<ShopCatalogue />} />
+        <Route path="/cafeOrderBoard" element={<CafeOrderBoard />} />
+        <Route path="/debouncedSearch" element={<DebouncedSearch />} />
         <Route path="/reactEssentials" element={<ReactEssentials />} />
         <Route path="/ticTacToe" element={<TicTacToe />} />
         <Route
