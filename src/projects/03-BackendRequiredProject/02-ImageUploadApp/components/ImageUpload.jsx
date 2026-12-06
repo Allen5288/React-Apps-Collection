@@ -3,6 +3,7 @@ import Message from "./Message";
 import Progress from "./Progress";
 import { isEmpty, set } from "lodash";
 import axiosInstance from "../request/axio";
+import { getApiBaseUrl, isSandboxMode } from "../../apiConfig";
 
 const ImageUploadComp = () => {
   const [message, setMessage] = useState("please upload an image");
@@ -38,17 +39,20 @@ const ImageUploadComp = () => {
       setMessage("Please select a valid image file (JPEG, PNG, GIF)");
       return;
     }
+
+    if (isSandboxMode()) {
+      setUploadPercentage(100);
+      const previewUrl = URL.createObjectURL(file);
+      setTimeout(() => {
+        setUploadPercentage(0);
+        setUploadedFile({ filename: file.name, filePath: previewUrl });
+        setMessage("Sandbox preview generated locally (connect VITE_API_BASE_URL for live upload)");
+      }, 350);
+      return;
+    }
+
       const formData = new FormData();
     formData.append("file", file);
-    
-    // Debug: Check what we're sending
-    console.log('=== Frontend Debug ===');
-    console.log('File to upload:', file);
-    console.log('FormData entries:');
-    for (let [key, value] of formData.entries()) {
-      console.log(key, value);
-    }
-    console.log('======================');
     
     try {
       const res = await axiosInstance.post("/upload", formData, {
@@ -58,15 +62,17 @@ const ImageUploadComp = () => {
           );
         },      });
       // clear percentage after upload
-      const { message, imageUrl } = res.data;
+      const { message, imageUrl, url } = res.data;
+      const base = getApiBaseUrl();
+      const rel = imageUrl || url || "";
       setTimeout(() => {
         setUploadPercentage(0);
         setUploadedFile({ 
-          filename: file.name, // Use original filename
-          filePath: `http://localhost:5000${imageUrl}` // Construct full URL
+          filename: file.name,
+          filePath: rel.startsWith("http") || rel.startsWith("data:") ? rel : `${base}${rel}`
         });
         setMessage(message || "File uploaded successfully");
-      }, 5000);    } catch (error) {
+      }, 500);    } catch (error) {
       console.error('Upload error:', error);
       
       if (error.response) {

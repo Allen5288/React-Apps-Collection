@@ -1,7 +1,10 @@
 import axios from 'axios';
+import { getApiBaseUrl } from '../../apiConfig';
+
+const resolvedBase = getApiBaseUrl();
 
 const instance = axios.create({
-  baseURL: 'http://localhost:5000/api/v1', // Updated to match backend port
+  baseURL: resolvedBase ? `${resolvedBase}/api/v1` : '/api/v1',
 });
 
 // Don't manually set Content-Type for FormData uploads
