@@ -7,6 +7,9 @@ import {
   createOrder,
   advanceOrder,
   cancelOrder,
+  editOrder,
+  voidOrder,
+  kitchenQueue,
   dayTakings,
   orderTotal,
   formatPriceCents,
@@ -285,4 +288,181 @@ test('sortQueue does not mutate the input and handles an empty list', () => {
   assert.equal(JSON.stringify(board), before);
   assert.notEqual(result, board);
   assert.deepEqual(sortQueue([]), []);
+});
+
+// --- Day 3: edit / void an order + kitchen view ------------------------
+
+test('editOrder replaces the items and recomputes the total of a new order', () => {
+  const created = createOrder(
+    { items: [{ menuId: 'flat-white', qty: 1 }] },
+    [],
+  );
+  const result = editOrder(
+    created.order.id,
+    [
+      { menuId: 'flat-white', qty: 2 },
+      { menuId: 'banana-bread', qty: 1 },
+    ],
+    created.orders,
+  );
+  assert.equal(result.ok, true);
+  assert.equal(result.order.id, created.order.id);
+  assert.equal(result.order.status, 'new');
+  assert.equal(result.order.createdAt, created.order.createdAt);
+  assert.equal(result.order.total_cents, 1850);
+  assert.deepEqual(result.order.items, [
+    { menuId: 'flat-white', name: 'Flat White', price_cents: 550, qty: 2 },
+    { menuId: 'banana-bread', name: 'Banana Bread', price_cents: 750, qty: 1 },
+  ]);
+  assert.equal(result.orders[0].total_cents, 1850);
+});
+
+test('editOrder works for a preparing order and keeps its status', () => {
+  const created = createOrder({ items: [{ menuId: 'oat-latte', qty: 1 }] }, []);
+  const orders = advanceOrder(created.order.id, created.orders).orders;
+  const result = editOrder(
+    created.order.id,
+    [{ menuId: 'long-black', qty: 2 }],
+    orders,
+  );
+  assert.equal(result.ok, true);
+  assert.equal(result.order.status, 'preparing');
+  assert.equal(result.order.total_cents, 1000);
+});
+
+test('editOrder fails for a ready order — the food is already made', () => {
+  const created = createOrder({ items: [{ menuId: 'flat-white', qty: 1 }] }, []);
+  let orders = advanceOrder(created.order.id, created.orders).orders;
+  orders = advanceOrder(created.order.id, orders).orders;
+  assert.deepEqual(editOrder(created.order.id, [{ menuId: 'oat-latte', qty: 1 }], orders), {
+    ok: false,
+    reason: 'cannot-edit',
+  });
+});
+
+test('editOrder fails for a collected order', () => {
+  const created = createOrder({ items: [{ menuId: 'flat-white', qty: 1 }] }, []);
+  let orders = created.orders;
+  for (let i = 0; i < 3; i += 1) {
+    orders = advanceOrder(created.order.id, orders).orders;
+  }
+  assert.deepEqual(editOrder(created.order.id, [{ menuId: 'oat-latte', qty: 1 }], orders), {
+    ok: false,
+    reason: 'cannot-edit',
+  });
+});
+
+test('editOrder validates the new items the same way createOrder does', () => {
+  const created = createOrder({ items: [{ menuId: 'flat-white', qty: 1 }] }, []);
+  assert.deepEqual(editOrder(created.order.id, [], created.orders), {
+    ok: false,
+    reason: 'empty-order',
+  });
+  assert.deepEqual(
+    editOrder(created.order.id, [{ menuId: 'unicorn-frappe', qty: 1 }], created.orders),
+    { ok: false, reason: 'unknown-menu-item' },
+  );
+  assert.deepEqual(
+    editOrder(created.order.id, [{ menuId: 'flat-white', qty: 0 }], created.orders),
+    { ok: false, reason: 'invalid-qty' },
+  );
+});
+
+test('editOrder of an unknown id is rejected', () => {
+  assert.deepEqual(editOrder(99, [{ menuId: 'flat-white', qty: 1 }], []), {
+    ok: false,
+    reason: 'order-not-found',
+  });
+});
+
+test('editOrder does not mutate the input order or array', () => {
+  const created = createOrder({ items: [{ menuId: 'flat-white', qty: 1 }] }, []);
+  const before = created.orders;
+  const result = editOrder(created.order.id, [{ menuId: 'oat-latte', qty: 1 }], before);
+  assert.equal(result.ok, true);
+  assert.equal(before[0].items[0].menuId, 'flat-white');
+  assert.equal(before[0].total_cents, 550);
+  assert.notEqual(result.orders, before);
+  assert.notEqual(result.order, before[0]);
+});
+
+test('voidOrder removes a ready order from the board', () => {
+  const created = createOrder({ items: [{ menuId: 'flat-white', qty: 1 }] }, []);
+  let orders = advanceOrder(created.order.id, created.orders).orders;
+  orders = advanceOrder(created.order.id, orders).orders;
+  const result = voidOrder(created.order.id, orders);
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.orders, []);
+});
+
+test('voidOrder fails for a new order — cancel it instead', () => {
+  const created = createOrder({ items: [{ menuId: 'flat-white', qty: 1 }] }, []);
+  assert.deepEqual(voidOrder(created.order.id, created.orders), {
+    ok: false,
+    reason: 'cannot-void',
+  });
+});
+
+test('voidOrder fails for a preparing order — cancel it instead', () => {
+  const created = createOrder({ items: [{ menuId: 'flat-white', qty: 1 }] }, []);
+  const orders = advanceOrder(created.order.id, created.orders).orders;
+  assert.deepEqual(voidOrder(created.order.id, orders), {
+    ok: false,
+    reason: 'cannot-void',
+  });
+});
+
+test('voidOrder fails for a collected order — the money is taken', () => {
+  const created = createOrder({ items: [{ menuId: 'flat-white', qty: 1 }] }, []);
+  let orders = created.orders;
+  for (let i = 0; i < 3; i += 1) {
+    orders = advanceOrder(created.order.id, orders).orders;
+  }
+  assert.deepEqual(voidOrder(created.order.id, orders), {
+    ok: false,
+    reason: 'cannot-void',
+  });
+});
+
+test('voidOrder of an unknown id is rejected', () => {
+  assert.deepEqual(voidOrder(99, []), { ok: false, reason: 'order-not-found' });
+});
+
+test('voidOrder does not mutate the input array', () => {
+  const created = createOrder({ items: [{ menuId: 'flat-white', qty: 1 }] }, []);
+  let orders = advanceOrder(created.order.id, created.orders).orders;
+  orders = advanceOrder(created.order.id, orders).orders;
+  const before = JSON.stringify(orders);
+  const result = voidOrder(created.order.id, orders);
+  assert.equal(result.ok, true);
+  assert.equal(JSON.stringify(orders), before);
+  assert.notEqual(result.orders, orders);
+});
+
+test('kitchenQueue shows only preparing and ready orders', () => {
+  // makeBoard: #1 new, #2 preparing, #3 ready, #4 collected.
+  assert.deepEqual(orderIds(kitchenQueue(makeBoard())), [2, 3]);
+});
+
+test('kitchenQueue puts preparing first, oldest first within a status', () => {
+  const board = makeBoard();
+  // A second preparing order, placed at 05:30 — older than #2
+  // (06:00), so the kitchen cooks it first.
+  const extra = createOrder({ items: [{ menuId: 'chai-latte', qty: 1 }] }, board);
+  const advanced = advanceOrder(extra.order.id, [...board, extra.order]).orders;
+  const orders = advanced.map((order) =>
+    order.id === extra.order.id
+      ? { ...order, createdAt: '2026-12-07T05:30:00.000Z' }
+      : order,
+  );
+  assert.deepEqual(orderIds(kitchenQueue(orders)), [5, 2, 3]);
+});
+
+test('kitchenQueue does not mutate the input and handles an empty list', () => {
+  const board = makeBoard();
+  const before = JSON.stringify(board);
+  const result = kitchenQueue(board);
+  assert.equal(JSON.stringify(board), before);
+  assert.notEqual(result, board);
+  assert.deepEqual(kitchenQueue([]), []);
 });

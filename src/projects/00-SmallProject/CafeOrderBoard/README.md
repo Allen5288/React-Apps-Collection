@@ -5,7 +5,8 @@ the menu, it joins the queue, and the board shows it moving through
 new → preparing → ready → collected. At close, the day takings are
 the collected orders only. Commit 1 of 5 (6 Dec 2026): the menu, the
 order rules, the totals, and the screen. Commit 2 of 5 (7 Dec 2026):
-queue filters + search, and the route in `src/App.js`.
+queue filters + search, and the route in `src/App.js`. Commit 3
+of 5 (8 Dec 2026): edit/void an order + kitchen view.
 
 ## What it does for the business
 
@@ -44,6 +45,50 @@ the input is untouched). The component holds the filter and the
 search text as state and shows "Showing X of Y orders" whenever
 the view is narrower than the board. 14 new tests; 31 in total.
 
+## 2026-12-08 — Day 3: edit/void an order + kitchen view
+
+Customers change their minds after ordering, and the kitchen
+needs its own view of the pass. An order can now be edited while
+it is new or preparing: Edit loads its items back into the order
+builder, the counter changes quantities or swaps items, and
+saving writes the changes onto the same order — same id, same
+status, same place in the queue, total recomputed from the new
+items. Cancelling the edit leaves the order exactly as it was.
+Once an order is ready the food is already made, so editing
+stops there — and cancelling stops there too. A ready order can
+instead be voided: the staff write it off (made wrong, customer
+walked away) and it leaves the board. A voided order never counts
+in the day takings, because only collected orders do. Collected
+orders can neither be edited nor voided — the money is taken.
+
+The split is deliberate: cancel is the customer changing their
+mind before the food is made (new/preparing only), void is the
+staff writing off food that is already made (ready only). The
+queue buttons follow the same split, so the counter can never
+click the wrong one by accident: Edit and Cancel appear on new
+and preparing orders, Void appears on ready orders, and a
+collected order shows no action buttons at all.
+
+The kitchen view is a second screen for the pass, switched from
+the counter view with one toggle. It is read-only — no buttons —
+so nothing can be changed from the kitchen by accident; every
+change still happens at the counter. It shows only preparing and
+ready orders, preparing first and oldest first, so the order the
+kitchen should cook next is always at the top, with how long
+each order has been waiting in minutes. New orders are not shown
+(the kitchen only starts work once the counter advances them to
+preparing) and collected orders have left the counter.
+
+Three pure functions in `orders.js` do the work, covered by the
+same `node --test` suite: `editOrder(orderId, items, orders)`
+(replaces the items, recomputes the total, keeps id/status/
+createdAt; `'cannot-edit'` for ready or collected orders, and
+the same item validation as `createOrder`), `voidOrder(orderId,
+orders)` (removes a ready order; `'cannot-void'` for anything
+else), and `kitchenQueue(orders)` (preparing then ready, oldest
+first within a status; returns a new array, the input is
+untouched). 16 new tests; 47 in total.
+
 ## Menu
 
 Prices are invented for this fictional cafe — they are not a real
@@ -76,14 +121,18 @@ customer was charged.
 order has left the counter and can no longer move. A cancelled
 order is removed from the board — there is no "cancelled" status to
 show. Only a `new` or `preparing` order can be cancelled; once it
-is `ready` the food is made and the sale stands.
+is `ready` the food is made and the sale stands. Editing follows
+the same line: only `new` or `preparing` orders can be edited. A
+`ready` order can be voided instead — the staff write-off for food
+that is already made — and a `collected` order can neither be
+edited nor voided.
 
 ## Files
 
 - `menu.js` — the menu (8 items, coffee/food, prices in cents).
-- `orders.js` — validation + create/advance/cancel + day takings, no UI, no network. Now also filter/search/sort for the queue.
-- `CafeOrderBoard.jsx` — the order board screen (menu, order builder, queue with filter + search, day takings).
-- `orders.test.js` — 31 tests.
+- `orders.js` — validation + create/advance/cancel + day takings, no UI, no network. Now also filter/search/sort for the queue, plus edit/void and the kitchen queue.
+- `CafeOrderBoard.jsx` — the order board screen (menu, order builder, queue with filter + search, day takings). Now also edit/void buttons per order and a read-only kitchen view with waiting times.
+- `orders.test.js` — 47 tests.
 
 ## Run the tests
 
@@ -91,7 +140,7 @@ is `ready` the food is made and the sale stands.
 node --test src/projects/00-SmallProject/CafeOrderBoard/orders.test.js
 ```
 
-Tested locally 7 Dec 2026: 31 passed. The JSX compiles with
+Tested locally 8 Dec 2026: 47 passed. The JSX compiles with
 esbuild (bundled cleanly, verified here with npx esbuild; React
 marked external, no install needed).
 
@@ -117,13 +166,12 @@ thrown, so an order is never lost to an error the staff cannot see.
 
 - Commit 1 (done 6 Dec 2026): menu + order rules + totals + screen. Tests: 17.
 - Commit 2 (done 7 Dec 2026): queue filters + search (filter by status, find an order by number or item) + route in `src/App.js`. Tests: 31.
-- Commit 3: edit/void an order + kitchen view (a read-only view showing only preparing/ready).
+- Commit 3 (done 8 Dec 2026): edit/void an order + kitchen view (read-only, preparing/ready only, waiting times). Tests: 47.
 - Commit 4: localStorage persistence polish + demo seed (sample orders for a busy morning, load/clear like SalonBooking's seed).
 - Commit 5: print-style ticket + day summary, case finished.
 
 ## Not yet
 
-- No edit or void of an order's items; only cancel (new/preparing) exists.
-- No kitchen view and no demo seed yet (both in the plan above).
+- No demo seed yet (in the plan above).
 - No print-style ticket and no per-category day summary yet.
 - No backend: orders live only in this browser's localStorage, so two devices (or two browsers) do not share a board, and clearing site data wipes it. There is no login and no real payment — takings are the sum of collected orders, not a till reconciliation.
