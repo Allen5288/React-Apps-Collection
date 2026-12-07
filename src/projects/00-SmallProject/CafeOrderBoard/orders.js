@@ -17,6 +17,18 @@
 // the board), and only a new or preparing order can be cancelled —
 // once an order is ready, the food is made and the sale stands.
 //
+// An order can be EDITED (its items changed) only while it is new
+// or preparing — once it is ready the food is already made. A
+// ready order can be VOIDED instead: the staff write it off (made
+// wrong, customer walked away) and it leaves the board. A void is
+// the deliberate write-off path; a cancel is the customer changing
+// their mind before the food is made. A collected order can
+// neither be edited nor voided — the money is taken.
+//
+// The kitchen view shows only the orders the kitchen still has
+// to act on: preparing (oldest first, so the longest-waiting
+// order is cooked next) then ready (waiting at the pass).
+//
 // Every failure returns a named reason, not a thrown error, so the
 // UI can show the right message for each one instead of a generic
 // "something went wrong". The order list is treated as immutable:
@@ -108,6 +120,81 @@ export function cancelOrder(orderId, orders) {
     return { ok: false, reason: 'cannot-cancel' };
   }
   return { ok: true, orders: orders.filter((order) => order.id !== orderId) };
+}
+
+// Replaces an order's items with a new set — the customer adds a
+// flat white, drops the banana bread, changes a quantity. Only a
+// new or preparing order can be edited: once it is ready the food
+// is already made, and once collected it has left the counter. The
+// new lines are snapshots of the menu at edit time (same rule as
+// createOrder), the total is recomputed from them, and the id,
+// status and createdAt stay exactly as they were — an edit never
+// moves an order back to the start of the flow or the queue.
+export function editOrder(orderId, items, orders) {
+  const found = orders.find((order) => order.id === orderId);
+  if (!found) return { ok: false, reason: 'order-not-found' };
+  if (found.status !== 'new' && found.status !== 'preparing') {
+    return { ok: false, reason: 'cannot-edit' };
+  }
+  const validation = validateItems(items);
+  if (!validation.ok) return validation;
+  const orderLines = items.map((item) => {
+    const menuItem = getMenuItem(item.menuId);
+    return {
+      menuId: menuItem.id,
+      name: menuItem.name,
+      price_cents: menuItem.price_cents,
+      qty: item.qty,
+    };
+  });
+  const updated = {
+    ...found,
+    items: orderLines,
+    total_cents: orderLines.reduce((sum, line) => sum + line.price_cents * line.qty, 0),
+  };
+  return {
+    ok: true,
+    order: updated,
+    orders: orders.map((order) => (order.id === orderId ? updated : order)),
+  };
+}
+
+// Voids a ready order: the food was made but the sale will not
+// happen (made wrong, customer walked away), so the staff write
+// it off and it leaves the board. Only a ready order can be
+// voided — a new or preparing order is cancelled instead (the
+// food is not made yet), and a collected order is already paid
+// for. Like a cancel, a void removes the order; there is no
+// "voided" status to show, and a voided order never counts in
+// the day takings (only collected orders do).
+export function voidOrder(orderId, orders) {
+  const found = orders.find((order) => order.id === orderId);
+  if (!found) return { ok: false, reason: 'order-not-found' };
+  if (found.status !== 'ready') {
+    return { ok: false, reason: 'cannot-void' };
+  }
+  return { ok: true, orders: orders.filter((order) => order.id !== orderId) };
+}
+
+// The kitchen's view of the board: only the orders the kitchen
+// still has to act on — preparing, then ready. Preparing comes
+// first (oldest first, so the longest-waiting order is cooked
+// next), then ready (oldest first, waiting at the pass to be
+// collected). New orders are not shown: the kitchen only starts
+// work once the counter advances them to preparing. Collected
+// orders have left the counter. A new array is returned; the
+// input is untouched.
+const KITCHEN_ORDER = ['preparing', 'ready'];
+
+export function kitchenQueue(orders) {
+  return orders
+    .filter((order) => KITCHEN_ORDER.includes(order.status))
+    .sort((a, b) => {
+      const byStatus = KITCHEN_ORDER.indexOf(a.status) - KITCHEN_ORDER.indexOf(b.status);
+      if (byStatus !== 0) return byStatus;
+      if (a.createdAt !== b.createdAt) return a.createdAt < b.createdAt ? -1 : 1;
+      return a.id - b.id;
+    });
 }
 
 // The board order for the queue: the orders the counter needs

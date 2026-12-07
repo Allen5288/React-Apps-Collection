@@ -21,18 +21,33 @@
 // order is ready first, then preparing, then new, then collected,
 // oldest first within a status, so the order the counter needs
 // next is always at the top.
+//
+// An order can be edited while it is new or preparing: Edit loads
+// its items back into the order builder, and placing the order
+// saves the changes instead of creating a new order. A ready
+// order can be voided (written off) instead — it can no longer be
+// cancelled or edited, because the food is already made.
+//
+// The kitchen view is a read-only display for the kitchen: only
+// preparing and ready orders, preparing first and oldest first,
+// with how long each order has been waiting. It has no buttons —
+// the counter owns every change, so the kitchen can never
+// accidentally edit or cancel an order from the pass.
 import { useEffect, useRef, useState } from 'react';
 import { MENU } from './menu.js';
 import {
   createOrder,
   advanceOrder,
   cancelOrder,
+  editOrder,
+  voidOrder,
   dayTakings,
   orderTotal,
   formatPriceCents,
   filterByStatus,
   searchOrders,
   sortQueue,
+  kitchenQueue,
 } from './orders.js';
 
 const STORAGE_KEY = 'cafe-orders-v1';
@@ -75,6 +90,8 @@ const REASONS = {
   'order-not-found': 'That order is no longer on the board.',
   'already-collected': 'That order is already collected.',
   'cannot-cancel': 'That order can no longer be cancelled — it is ready or collected.',
+  'cannot-edit': 'That order can no longer be edited — it is ready or collected.',
+  'cannot-void': 'Only a ready order can be voided — cancel a new or preparing order instead.',
 };
 
 const STATUS_FILTERS = ['all', 'new', 'preparing', 'ready', 'collected'];
@@ -89,6 +106,12 @@ export default function CafeOrderBoard() {
   // Queue view only — filtering and searching never change orders.
   const [statusFilter, setStatusFilter] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
+  // Counter or kitchen view. The kitchen view is read-only.
+  const [view, setView] = useState('counter');
+  // The order being edited, if any: its items are loaded into the
+  // builder, and placing the order saves the edit instead of
+  // creating a new order. Null while taking a fresh order.
+  const [editingOrderId, setEditingOrderId] = useState(null);
 
   const firstRender = useRef(true);
 
@@ -128,6 +151,22 @@ export default function CafeOrderBoard() {
   }
 
   function handlePlaceOrder() {
+    // Editing: save the changed items onto the existing order
+    // instead of creating a new one.
+    if (editingOrderId !== null) {
+      const result = editOrder(editingOrderId, builder, orders);
+      if (!result.ok) {
+        setMessage(REASONS[result.reason] || 'Could not save those changes.');
+        return;
+      }
+      setOrders(result.orders);
+      setBuilder([]);
+      setEditingOrderId(null);
+      setMessage(
+        `Order #${editingOrderId} updated — ${formatPriceCents(result.order.total_cents)}.`,
+      );
+      return;
+    }
     const result = createOrder({ items: builder }, orders);
     if (!result.ok) {
       setMessage(REASONS[result.reason] || 'Order failed.');
@@ -138,6 +177,31 @@ export default function CafeOrderBoard() {
     setMessage(
       `Order #${result.order.id} placed — ${formatPriceCents(result.order.total_cents)}.`,
     );
+  }
+
+  // Loads a new or preparing order's items into the builder so
+  // the counter can change them. The order stays on the board
+  // until the edit is saved — cancelling the edit leaves it
+  // exactly as it was.
+  function handleEdit(orderId) {
+    const order = orders.find((found) => found.id === orderId);
+    if (!order) {
+      setMessage(REASONS['order-not-found']);
+      return;
+    }
+    if (order.status !== 'new' && order.status !== 'preparing') {
+      setMessage(REASONS['cannot-edit']);
+      return;
+    }
+    setBuilder(order.items.map((line) => ({ menuId: line.menuId, qty: line.qty })));
+    setEditingOrderId(orderId);
+    setMessage(`Editing order #${orderId} — change the items, then save.`);
+  }
+
+  function handleCancelEdit() {
+    setBuilder([]);
+    setEditingOrderId(null);
+    setMessage('Edit cancelled — the order is unchanged.');
   }
 
   function handleAdvance(orderId) {
@@ -160,6 +224,19 @@ export default function CafeOrderBoard() {
     }
   }
 
+  // Voids a ready order: the food was made but the sale will not
+  // happen, so the staff write it off. Only ready orders can be
+  // voided — a new or preparing order is cancelled instead.
+  function handleVoid(orderId) {
+    const result = voidOrder(orderId, orders);
+    if (result.ok) {
+      setOrders(result.orders);
+      setMessage(`Order #${orderId} voided — written off, it will not count in the takings.`);
+    } else {
+      setMessage(REASONS[result.reason] || 'Could not void that order.');
+    }
+  }
+
   const builderTotal = orderTotal({
     items: builder.map((line) => {
       const item = MENU.find((menuItem) => menuItem.id === line.menuId);
@@ -175,10 +252,54 @@ export default function CafeOrderBoard() {
     searchOrders(filterByStatus(orders, statusFilter), searchQuery),
   );
 
+  // What the kitchen sees: only preparing and ready, preparing
+  // first and oldest first. Read-only — no buttons, so nothing
+  // can be changed from the pass by accident.
+  const kitchenOrders = kitchenQueue(orders);
+
+  // Whole minutes an order has been waiting, from when it was
+  // placed. Computed at render; the board re-renders whenever
+  // an order changes.
+  function waitingMinutes(order) {
+    const waited = Date.now() - new Date(order.createdAt).getTime();
+    return Math.max(0, Math.floor(waited / 60000));
+  }
+
   return (
     <div>
       <h1>Cafe Order Board</h1>
       <p>Take an order, watch it move through the queue, count the day at close.</p>
+
+      <div role="group" aria-label="Choose counter or kitchen view">
+        <button type="button" aria-pressed={view === 'counter'} onClick={() => setView('counter')}>
+          Counter view
+        </button>
+        <button type="button" aria-pressed={view === 'kitchen'} onClick={() => setView('kitchen')}>
+          Kitchen view
+        </button>
+      </div>
+
+      {message && <p aria-live="polite">{message}</p>}
+
+      {view === 'kitchen' ? (
+        <div>
+          <h2>Kitchen</h2>
+          <p>Read-only — orders are changed at the counter. Preparing first, oldest first.</p>
+          {kitchenOrders.length === 0 ? (
+            <p>Nothing to make — no orders are being prepared or waiting.</p>
+          ) : (
+            <ul>
+              {kitchenOrders.map((order) => (
+                <li key={order.id}>
+                  #{order.id} — {order.status} — waiting {waitingMinutes(order)} min —{' '}
+                  {order.items.map((line) => `${line.name} x ${line.qty}`).join(', ')}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      ) : (
+        <div>
 
       <h2>Menu</h2>
       <ul>
@@ -190,7 +311,7 @@ export default function CafeOrderBoard() {
         ))}
       </ul>
 
-      <h2>Current order</h2>
+      <h2>{editingOrderId !== null ? `Editing order #${editingOrderId}` : 'Current order'}</h2>
       {builder.length === 0 ? (
         <p>No items yet — add from the menu.</p>
       ) : (
@@ -208,11 +329,14 @@ export default function CafeOrderBoard() {
             })}
           </ul>
           <p>Total: {formatPriceCents(builderTotal)}</p>
-          <button type="button" onClick={handlePlaceOrder}>Place order</button>
+          <button type="button" onClick={handlePlaceOrder}>
+            {editingOrderId !== null ? `Save changes to order #${editingOrderId}` : 'Place order'}
+          </button>
+          {editingOrderId !== null && (
+            <button type="button" onClick={handleCancelEdit}>Cancel edit</button>
+          )}
         </div>
       )}
-
-      {message && <p aria-live="polite">{message}</p>}
 
       <h2>Order queue</h2>
       <p>Orders are saved on this device — closing the tab keeps the queue.</p>
@@ -253,8 +377,18 @@ export default function CafeOrderBoard() {
                 #{order.id} — {order.status} —{' '}
                 {order.items.map((line) => `${line.name} x ${line.qty}`).join(', ')} —{' '}
                 {formatPriceCents(order.total_cents)}
-                <button type="button" onClick={() => handleAdvance(order.id)}>Advance</button>
-                <button type="button" onClick={() => handleCancel(order.id)}>Cancel</button>
+                {order.status !== 'collected' && (
+                  <button type="button" onClick={() => handleAdvance(order.id)}>Advance</button>
+                )}
+                {(order.status === 'new' || order.status === 'preparing') && (
+                  <button type="button" onClick={() => handleEdit(order.id)}>Edit</button>
+                )}
+                {(order.status === 'new' || order.status === 'preparing') && (
+                  <button type="button" onClick={() => handleCancel(order.id)}>Cancel</button>
+                )}
+                {order.status === 'ready' && (
+                  <button type="button" onClick={() => handleVoid(order.id)}>Void</button>
+                )}
               </li>
             ))}
           </ul>
@@ -266,6 +400,8 @@ export default function CafeOrderBoard() {
         {formatPriceCents(dayTakings(orders))} from collected orders
         {' '}({orders.filter((order) => order.status === 'collected').length} collected).
       </p>
+        </div>
+      )}
     </div>
   );
 }
