@@ -6,7 +6,8 @@ new → preparing → ready → collected. At close, the day takings are
 the collected orders only. Commit 1 of 5 (6 Dec 2026): the menu, the
 order rules, the totals, and the screen. Commit 2 of 5 (7 Dec 2026):
 queue filters + search, and the route in `src/App.js`. Commit 3
-of 5 (8 Dec 2026): edit/void an order + kitchen view.
+of 5 (8 Dec 2026): edit/void an order + kitchen view. Commit 4
+of 5 (9 Dec 2026): persistence polish + demo seed.
 
 ## What it does for the business
 
@@ -44,6 +45,38 @@ query returns all), and `sortQueue(orders)` (returns a new array;
 the input is untouched). The component holds the filter and the
 search text as state and shows "Showing X of Y orders" whenever
 the view is narrower than the board. 14 new tests; 31 in total.
+
+## 2026-12-09 — Day 4: persistence polish + demo seed
+
+The board already saved to localStorage, but the save and load
+lived inside the component, untested, and a failed save was
+silent — the counter would only find out at close, when the
+queue was already gone. The load and save now live in their own
+module, `storage.js`, in the same shape as SalonBooking's
+`storage.js`: the storage object is passed in, so the functions
+are tested with `node --test` and no DOM. Loading still never
+writes (a corrupt entry loads as an empty board and is left in
+place to inspect), but it now also drops malformed stored
+entries — an order without items, a status outside the flow, or
+a total that disagrees with its lines — instead of letting one
+bad entry break the queue maths or the takings. A failed save
+still returns false instead of throwing, and the screen now
+shows it: a warning that the orders are not saved and will be
+lost if the tab closes.
+
+The board also has demo data now, built the same way as
+SalonBooking's seed: "Try demo orders" loads six sample orders
+for a busy morning — one collected, one ready, two preparing,
+two new — so the board, the filters, the search, the kitchen
+view and the takings can all be shown without taking six orders
+by hand. Each seed is built through the normal order rules
+(`createOrder`, then walking the status flow), so a demo order
+is only ever an order the rules would accept, and its placed
+time is minutes before now, so the kitchen's waiting times look
+like a real morning. Loading twice never duplicates (an entry
+whose items are already on the board as a demo order is
+skipped), and "Clear demo orders" removes only the seeded
+orders, never a real one. 24 new tests; 71 in total.
 
 ## 2026-12-08 — Day 3: edit/void an order + kitchen view
 
@@ -131,18 +164,23 @@ edited nor voided.
 
 - `menu.js` — the menu (8 items, coffee/food, prices in cents).
 - `orders.js` — validation + create/advance/cancel + day takings, no UI, no network. Now also filter/search/sort for the queue, plus edit/void and the kitchen queue.
-- `CafeOrderBoard.jsx` — the order board screen (menu, order builder, queue with filter + search, day takings). Now also edit/void buttons per order and a read-only kitchen view with waiting times.
+- `storage.js` — localStorage load/save under the versioned key `cafe-orders-v1`, with malformed-entry filtering; save failure returns false, never throws.
+- `seedDemo.js` — six demo orders for a busy morning, built through the normal order rules; loading twice never duplicates, clearing removes only demo orders.
+- `CafeOrderBoard.jsx` — the order board screen (menu, order builder, queue with filter + search, day takings). Now also edit/void buttons per order, a read-only kitchen view with waiting times, a save-failure warning, and Try/Clear demo orders.
 - `orders.test.js` — 47 tests.
+- `storage.test.js` — 11 tests.
+- `seedDemo.test.js` — 13 tests.
 
 ## Run the tests
 
 ```bash
-node --test src/projects/00-SmallProject/CafeOrderBoard/orders.test.js
+node --test src/projects/00-SmallProject/CafeOrderBoard/orders.test.js src/projects/00-SmallProject/CafeOrderBoard/storage.test.js src/projects/00-SmallProject/CafeOrderBoard/seedDemo.test.js
 ```
 
-Tested locally 8 Dec 2026: 47 passed. The JSX compiles with
-esbuild (bundled cleanly, verified here with npx esbuild; React
-marked external, no install needed).
+Tested locally 9 Dec 2026: 71 passed (47 order rules + 11
+storage + 13 demo seed). The JSX compiles with esbuild
+(bundled cleanly, verified here with npx esbuild; React marked
+external, no install needed).
 
 ## How to view the component
 
@@ -155,23 +193,26 @@ the same way at `/salonBooking`. Run the app and open
 ## Persistence
 
 Orders are stored in localStorage under the versioned key
-`cafe-orders-v1`. The screen loads them on open and saves on every
-change (place, advance, cancel). A corrupt stored value loads as an
-empty board and is left in place — opening the screen never
-overwrites it; only the next order change saves over it. A failed
-save (full or blocked storage) is reported as a return value, never
-thrown, so an order is never lost to an error the staff cannot see.
+`cafe-orders-v1` (see `storage.js`). The screen loads them on
+open and saves on every change (place, advance, cancel). A
+corrupt stored value loads as an empty board and is left in
+place — opening the screen never overwrites it; only the next
+order change saves over it. A malformed stored entry (missing
+items, a status outside the flow, a total that disagrees with
+its lines) is dropped on load, so one bad entry cannot break
+the queue or the takings. A failed save (full or blocked
+storage) is shown as a warning on screen, never thrown, so an
+order is never lost to an error the staff cannot see.
 
 ## Build plan
 
 - Commit 1 (done 6 Dec 2026): menu + order rules + totals + screen. Tests: 17.
 - Commit 2 (done 7 Dec 2026): queue filters + search (filter by status, find an order by number or item) + route in `src/App.js`. Tests: 31.
 - Commit 3 (done 8 Dec 2026): edit/void an order + kitchen view (read-only, preparing/ready only, waiting times). Tests: 47.
-- Commit 4: localStorage persistence polish + demo seed (sample orders for a busy morning, load/clear like SalonBooking's seed).
+- Commit 4 (done 9 Dec 2026): localStorage persistence polish (storage.js: malformed-entry filtering, save-failure warning) + demo seed (six orders for a busy morning, load/clear). Tests: 71.
 - Commit 5: print-style ticket + day summary, case finished.
 
 ## Not yet
 
-- No demo seed yet (in the plan above).
 - No print-style ticket and no per-category day summary yet.
 - No backend: orders live only in this browser's localStorage, so two devices (or two browsers) do not share a board, and clearing site data wipes it. There is no login and no real payment — takings are the sum of collected orders, not a till reconciliation.
