@@ -11,9 +11,17 @@
 //
 // Orders persist in localStorage under one versioned key, so a
 // refresh mid-service does not wipe the queue. The load/save
-// helpers mirror SalonBooking's storage.js: a corrupt entry loads
-// as an empty list and is left in place, and a failed save returns
-// false instead of throwing.
+// helpers live in storage.js (same shape as SalonBooking's
+// storage.js): a corrupt entry loads as an empty list and is left
+// in place, a malformed stored order is dropped, and a failed save
+// returns false instead of throwing — the screen warns about it
+// rather than losing the order silently.
+//
+// "Try demo orders" (seedDemo.js) loads six sample orders for a
+// busy morning across every status, so the board can be shown and
+// tried without taking six orders by hand. Loading twice never
+// duplicates, and "Clear demo orders" removes only the seeded
+// ones, never a real order.
 //
 // The queue can be filtered by status and searched by item name
 // or order number. Both are derived from orders on every render —
@@ -50,38 +58,8 @@ import {
   kitchenQueue,
 } from './orders.js';
 
-const STORAGE_KEY = 'cafe-orders-v1';
-
-function loadOrders(storage) {
-  if (!storage) return [];
-  let raw;
-  try {
-    raw = storage.getItem(STORAGE_KEY);
-  } catch {
-    return [];
-  }
-  if (raw === null || raw === undefined) return [];
-  let parsed;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return [];
-  }
-  if (!Array.isArray(parsed)) return [];
-  return parsed.filter(
-    (order) => order && typeof order === 'object' && typeof order.id === 'number',
-  );
-}
-
-function saveOrders(storage, orders) {
-  if (!storage) return false;
-  try {
-    storage.setItem(STORAGE_KEY, JSON.stringify(orders));
-    return true;
-  } catch {
-    return false;
-  }
-}
+import { loadOrders, saveOrders } from './storage.js';
+import { seedDemoOrders, clearDemoOrders, isDemoOrder } from './seedDemo.js';
 
 const REASONS = {
   'empty-order': 'Add at least one item before placing the order.',
@@ -114,6 +92,10 @@ export default function CafeOrderBoard() {
   const [editingOrderId, setEditingOrderId] = useState(null);
 
   const firstRender = useRef(true);
+  // True when the last save failed (storage full or blocked) —
+  // the orders are still on screen, but closing the tab would
+  // lose them, so the screen says so.
+  const [saveFailed, setSaveFailed] = useState(false);
 
   // Save on every change, except the first render: saving the
   // just-loaded list back would overwrite a corrupt entry with an
@@ -124,7 +106,7 @@ export default function CafeOrderBoard() {
       return;
     }
     if (typeof window !== 'undefined') {
-      saveOrders(window.localStorage, orders);
+      setSaveFailed(!saveOrders(window.localStorage, orders));
     }
   }, [orders]);
 
@@ -237,6 +219,33 @@ export default function CafeOrderBoard() {
     }
   }
 
+  // Demo data: six sample orders for a busy morning
+  // (seedDemo.js). Loading twice never duplicates, and clearing
+  // removes only the seeded orders — see seedDemo.js.
+  function handleLoadDemo() {
+    const result = seedDemoOrders(orders);
+    setOrders(result.orders);
+    if (result.added === 0) {
+      setMessage('Demo orders are already on the board.');
+    } else {
+      setMessage(
+        `Loaded ${result.added} demo order${result.added === 1 ? '' : 's'} for a busy morning — clear them with "Clear demo orders" when you are done.`,
+      );
+    }
+  }
+
+  function handleClearDemo() {
+    const result = clearDemoOrders(orders);
+    setOrders(result.orders);
+    setMessage(
+      result.removed === 0
+        ? 'No demo orders to clear.'
+        : `Cleared ${result.removed} demo order${result.removed === 1 ? '' : 's'} — your other orders are untouched.`,
+    );
+  }
+
+  const hasDemoOrders = orders.some(isDemoOrder);
+
   const builderTotal = orderTotal({
     items: builder.map((line) => {
       const item = MENU.find((menuItem) => menuItem.id === line.menuId);
@@ -280,6 +289,13 @@ export default function CafeOrderBoard() {
       </div>
 
       {message && <p aria-live="polite">{message}</p>}
+
+      {saveFailed && (
+        <p role="alert">
+          Orders could not be saved on this device (storage full or blocked) —
+          they will be lost if you close the tab.
+        </p>
+      )}
 
       {view === 'kitchen' ? (
         <div>
@@ -340,6 +356,12 @@ export default function CafeOrderBoard() {
 
       <h2>Order queue</h2>
       <p>Orders are saved on this device — closing the tab keeps the queue.</p>
+      <div>
+        <button type="button" onClick={handleLoadDemo}>Try demo orders</button>
+        {hasDemoOrders && (
+          <button type="button" onClick={handleClearDemo}>Clear demo orders</button>
+        )}
+      </div>
       <div>
         <label htmlFor="cafe-order-search">Search orders</label>
         <input
