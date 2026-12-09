@@ -41,6 +41,12 @@
 // with how long each order has been waiting. It has no buttons —
 // the counter owns every change, so the kitchen can never
 // accidentally edit or cancel an order from the pass.
+//
+// At close, the day summary (stats.js) answers the questions the
+// counter actually asks: what the day took, what is still on the
+// board, how big the average order was, when the rush hit, and
+// what sold most. Every figure is derived from orders on every
+// render, so the summary can never disagree with the board.
 import { useEffect, useRef, useState } from 'react';
 import { MENU } from './menu.js';
 import {
@@ -49,7 +55,6 @@ import {
   cancelOrder,
   editOrder,
   voidOrder,
-  dayTakings,
   orderTotal,
   formatPriceCents,
   filterByStatus,
@@ -58,6 +63,7 @@ import {
   kitchenQueue,
 } from './orders.js';
 
+import { daySummary } from './stats.js';
 import { loadOrders, saveOrders } from './storage.js';
 import { seedDemoOrders, clearDemoOrders, isDemoOrder } from './seedDemo.js';
 
@@ -266,12 +272,23 @@ export default function CafeOrderBoard() {
   // can be changed from the pass by accident.
   const kitchenOrders = kitchenQueue(orders);
 
+  // The day summary: revenue, counts by status, average order
+  // size, busiest hour, top item. Derived from orders on every
+  // render, so it can never disagree with the board (see stats.js).
+  const summary = daySummary(orders);
+
   // Whole minutes an order has been waiting, from when it was
   // placed. Computed at render; the board re-renders whenever
   // an order changes.
   function waitingMinutes(order) {
     const waited = Date.now() - new Date(order.createdAt).getTime();
     return Math.max(0, Math.floor(waited / 60000));
+  }
+
+  // The busiest hour, as a clock time: "07:00". The hour is UTC,
+  // because createdAt is stored as a UTC ISO string (see stats.js).
+  function formatHour(hour) {
+    return `${String(hour).padStart(2, '0')}:00`;
   }
 
   return (
@@ -417,11 +434,36 @@ export default function CafeOrderBoard() {
         </div>
       )}
 
-      <h2>Day takings</h2>
-      <p>
-        {formatPriceCents(dayTakings(orders))} from collected orders
-        {' '}({orders.filter((order) => order.status === 'collected').length} collected).
-      </p>
+      <h2>Day summary</h2>
+      {orders.length === 0 ? (
+        <p>No orders yet — the day summary appears once the first order is placed.</p>
+      ) : (
+        <div>
+          <p>
+            Takings: {formatPriceCents(summary.revenueCents)} from collected orders
+            {' '}({summary.countsByStatus.collected} collected).
+          </p>
+          <p>
+            On the board: {summary.countsByStatus.new} new, {summary.countsByStatus.preparing}{' '}
+            preparing, {summary.countsByStatus.ready} ready, {summary.countsByStatus.collected}{' '}
+            collected.
+          </p>
+          <p>
+            Average order: {summary.averageItemsPerOrder.toFixed(1)} items
+            {' '}({summary.totalOrders} orders).
+          </p>
+          <p>
+            {summary.busiestHour
+              ? `Busiest hour (UTC): ${formatHour(summary.busiestHour.hour)} — ${summary.busiestHour.count} orders placed.`
+              : 'Busiest hour: no orders yet.'}
+          </p>
+          <p>
+            {summary.topSellingItem
+              ? `Top item: ${summary.topSellingItem.name} (${summary.topSellingItem.qty} ordered).`
+              : 'Top item: no items ordered yet.'}
+          </p>
+        </div>
+      )}
         </div>
       )}
     </div>
