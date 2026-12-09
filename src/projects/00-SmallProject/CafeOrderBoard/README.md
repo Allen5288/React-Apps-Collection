@@ -7,7 +7,8 @@ the collected orders only. Commit 1 of 5 (6 Dec 2026): the menu, the
 order rules, the totals, and the screen. Commit 2 of 5 (7 Dec 2026):
 queue filters + search, and the route in `src/App.js`. Commit 3
 of 5 (8 Dec 2026): edit/void an order + kitchen view. Commit 4
-of 5 (9 Dec 2026): persistence polish + demo seed.
+of 5 (9 Dec 2026): persistence polish + demo seed. Commit 5 of 5
+(10 Dec 2026): day summary stats — the case is finished.
 
 ## What it does for the business
 
@@ -17,7 +18,66 @@ what is ready to hand over — and nothing gets lost when the rush
 hits. Cancelling is only possible before an order is ready, so food
 that is already made is never written off by accident. At close,
 the takings are counted from the orders that actually left the
-counter, not from the orders still on the board.
+counter, not from the orders still on the board. The day summary
+answers the close-of-day questions from the same board — what the
+day took, what is still on it, how big the average order was, when
+the rush hit, and what sold most — so the owner does not have to
+count dockets by hand.
+
+## 2026-12-10 — Day 5: day summary stats, case finished
+
+The board already knew the takings, but at close the counter wants
+more than one number: how many orders are still sitting in each
+status, how big the average order was, which hour the rush hit,
+and what sold most. The day summary panel answers all five, in
+one place, under the queue. Every figure is derived from the same
+orders state the board already uses, on every render, so the
+summary can never disagree with the queue — the same rule the
+takings have followed since day 1.
+
+The figures live in a new module, `stats.js`, as pure functions
+over the orders array (no React, no localStorage), covered by the
+same `node --test` suite as the order rules:
+
+- `revenueCents(orders)` — the takings: collected orders only,
+  the same rule as `dayTakings`. A voided or cancelled order never
+  counts, because it is removed from the board entirely — there is
+  no "voided" status to filter on; the removal is the filter.
+- `countsByStatus(orders)` — how many orders sit in each status
+  (`new`, `preparing`, `ready`, `collected`), every status always
+  present even at zero, so the screen reads any status without
+  checking first.
+- `averageItemsPerOrder(orders)` — units per order, not lines
+  (2 flat whites + 1 banana bread is 3 items), 0 on an empty
+  board; the exact value, rounding left to the screen.
+- `busiestHour(orders)` — the hour with the most orders placed
+  (`{ hour, count }`, null on an empty board). The hour is UTC,
+  because `createdAt` is stored as a UTC ISO string — reading the
+  local hour would make the answer depend on the device's
+  timezone. Ties go to the earliest hour.
+- `topSellingItem(orders)` — the item with the most units ordered
+  across every order on the board (`{ name, qty }`, null when
+  nothing is ordered). Ties go to the item that appears first on
+  the board. A voided order has left the board, so it never
+  counts.
+- `daySummary(orders)` — all of the above in one object, plus the
+  total order count, so the screen makes one call per render.
+
+The panel replaces the old "Day takings" section — the takings
+line is still there, worded the same way, with the four new
+figures underneath. On an empty board it says the summary appears
+once the first order is placed, instead of showing five zeros.
+17 new tests; 88 in total. **Case finished.**
+
+What the case does end to end: the counter takes an order from
+the menu and watches it move through new → preparing → ready →
+collected; the queue can be filtered by status and searched by
+item or order number; an order can be edited while it is new or
+preparing and voided once it is ready; the kitchen has its own
+read-only view with waiting times; orders survive a refresh in
+localStorage; demo orders show a busy morning at one click; and
+at close the day summary reports the takings, the board, the
+average order, the busiest hour and the top item.
 
 ## 2026-12-07 — Day 2: queue filters + search
 
@@ -164,21 +224,23 @@ edited nor voided.
 
 - `menu.js` — the menu (8 items, coffee/food, prices in cents).
 - `orders.js` — validation + create/advance/cancel + day takings, no UI, no network. Now also filter/search/sort for the queue, plus edit/void and the kitchen queue.
+- `stats.js` — day summary figures (revenue, counts by status, average items per order, busiest hour, top-selling item), pure functions over the orders array, no React, no localStorage.
 - `storage.js` — localStorage load/save under the versioned key `cafe-orders-v1`, with malformed-entry filtering; save failure returns false, never throws.
 - `seedDemo.js` — six demo orders for a busy morning, built through the normal order rules; loading twice never duplicates, clearing removes only demo orders.
-- `CafeOrderBoard.jsx` — the order board screen (menu, order builder, queue with filter + search, day takings). Now also edit/void buttons per order, a read-only kitchen view with waiting times, a save-failure warning, and Try/Clear demo orders.
+- `CafeOrderBoard.jsx` — the order board screen (menu, order builder, queue with filter + search, day summary). Now also edit/void buttons per order, a read-only kitchen view with waiting times, a save-failure warning, and Try/Clear demo orders.
 - `orders.test.js` — 47 tests.
 - `storage.test.js` — 11 tests.
 - `seedDemo.test.js` — 13 tests.
+- `stats.test.js` — 17 tests.
 
 ## Run the tests
 
 ```bash
-node --test src/projects/00-SmallProject/CafeOrderBoard/orders.test.js src/projects/00-SmallProject/CafeOrderBoard/storage.test.js src/projects/00-SmallProject/CafeOrderBoard/seedDemo.test.js
+node --test src/projects/00-SmallProject/CafeOrderBoard/orders.test.js src/projects/00-SmallProject/CafeOrderBoard/storage.test.js src/projects/00-SmallProject/CafeOrderBoard/seedDemo.test.js src/projects/00-SmallProject/CafeOrderBoard/stats.test.js
 ```
 
-Tested locally 9 Dec 2026: 71 passed (47 order rules + 11
-storage + 13 demo seed). The JSX compiles with esbuild
+Tested locally 10 Dec 2026: 88 passed (47 order rules + 11
+storage + 13 demo seed + 17 day summary). The JSX compiles with esbuild
 (bundled cleanly, verified here with npx esbuild; React marked
 external, no install needed).
 
@@ -210,9 +272,9 @@ order is never lost to an error the staff cannot see.
 - Commit 2 (done 7 Dec 2026): queue filters + search (filter by status, find an order by number or item) + route in `src/App.js`. Tests: 31.
 - Commit 3 (done 8 Dec 2026): edit/void an order + kitchen view (read-only, preparing/ready only, waiting times). Tests: 47.
 - Commit 4 (done 9 Dec 2026): localStorage persistence polish (storage.js: malformed-entry filtering, save-failure warning) + demo seed (six orders for a busy morning, load/clear). Tests: 71.
-- Commit 5: print-style ticket + day summary, case finished.
+- Commit 5 (done 10 Dec 2026): day summary stats (stats.js: revenue, counts by status, average order, busiest hour, top item) + summary panel on screen. Tests: 88. **Case finished.**
 
-## Not yet
+## What this case does not do
 
-- No print-style ticket and no per-category day summary yet.
+- No print-style ticket and no per-category day summary — the summary reports the whole day, not coffee vs food.
 - No backend: orders live only in this browser's localStorage, so two devices (or two browsers) do not share a board, and clearing site data wipes it. There is no login and no real payment — takings are the sum of collected orders, not a till reconciliation.
