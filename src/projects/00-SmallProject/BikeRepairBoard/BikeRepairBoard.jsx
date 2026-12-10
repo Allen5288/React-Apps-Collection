@@ -1,0 +1,279 @@
+// BikeRepairBoard.jsx — the repair board screen for the bike shop case.
+//
+// The mechanic books a job (customer, bike, services, parts, promised
+// date), the job joins the board, and the board shows it moving
+// through booked -> in-progress -> ready -> collected. A job in
+// progress can be put on hold while a part is ordered, and resumed
+// when the part arrives. The component holds no job rules itself —
+// it calls services.js / jobs.js for everything, so the rules stay
+// testable without rendering anything (see the tests). State is kept
+// in one place (jobs) and the takings are derived from it, so the
+// screen can never disagree with the board about what the day has
+// taken.
+//
+// Jobs persist in localStorage under one versioned key, so a refresh
+// mid-service does not wipe the board. Loading never writes: a
+// corrupt entry loads as an empty board and is left in place, and a
+// failed save returns false instead of throwing — the screen warns
+// about it rather than losing the job silently. The load/save will
+// move into their own module on a later day, in the same shape as
+// CafeOrderBoard's storage.js; day 1 keeps them inline so the board
+// works end to end from the first commit.
+//
+// Not wired into src/App.js yet — the route is a day-2 step, as it
+// was for CafeOrderBoard.
+import { useEffect, useState } from 'react';
+import { SERVICES, PARTS } from './services.js';
+import {
+  createJob,
+  advanceJob,
+  holdJob,
+  resumeJob,
+  cancelJob,
+  workshopQueue,
+  collectedRevenueCents,
+  formatPriceCents,
+  jobMinutes,
+  STATUS_FLOW,
+  STATUS_LABELS,
+} from './jobs.js';
+
+const STORAGE_KEY = 'bike-repair-board-v1';
+
+function loadJobs(storage) {
+  if (!storage) return [];
+  try {
+    const parsed = JSON.parse(storage.getItem(STORAGE_KEY));
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+const REASON_MESSAGES = {
+  'missing-customer': 'Add the customer name first.',
+  'missing-bike': 'Add the bike first.',
+  'empty-services': 'Pick at least one service.',
+  'unknown-service': 'That service is not on the price list.',
+  'unknown-part': 'That part is not on the price list.',
+  'invalid-part-qty': 'Part quantities must be whole numbers above zero.',
+  'invalid-promised-date': 'The promised date does not parse.',
+  'unknown-job': 'That job is no longer on the board.',
+  'on-hold': 'That job is waiting for a part — resume it first.',
+  'already-collected': 'That bike has already left the shop.',
+  'cannot-hold': 'Only a job in progress can be put on hold.',
+  'not-on-hold': 'That job is not waiting for a part.',
+  'cannot-cancel': 'A ready or collected job cannot be cancelled.',
+};
+
+const NEXT_STEP = {
+  booked: 'Start work',
+  'in-progress': 'Mark ready',
+  ready: 'Mark collected',
+};
+
+export default function BikeRepairBoard() {
+  const [customer, setCustomer] = useState('');
+  const [phone, setPhone] = useState('');
+  const [bike, setBike] = useState('');
+  const [promisedBy, setPromisedBy] = useState('');
+  const [selectedServices, setSelectedServices] = useState([]);
+  const [partQuantities, setPartQuantities] = useState({});
+  const [jobs, setJobs] = useState(() =>
+    loadJobs(typeof window !== 'undefined' ? window.localStorage : null),
+  );
+  const [message, setMessage] = useState('');
+  const [saveFailed, setSaveFailed] = useState(false);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(jobs));
+      setSaveFailed(false);
+    } catch {
+      setSaveFailed(true);
+    }
+  }, [jobs]);
+
+  function toggleService(serviceId) {
+    setSelectedServices((current) =>
+      current.includes(serviceId)
+        ? current.filter((id) => id !== serviceId)
+        : [...current, serviceId],
+    );
+  }
+
+  function setPartQty(partId, value) {
+    const qty = value === '' ? 0 : Number(value);
+    setPartQuantities((current) => ({ ...current, [partId]: qty }));
+  }
+
+  function bookJob() {
+    const parts = Object.entries(partQuantities)
+      .filter(([, qty]) => qty > 0)
+      .map(([partId, qty]) => ({ partId, qty }));
+    const result = createJob(
+      { customer, phone, bike, services: selectedServices, parts, promisedBy },
+      jobs,
+    );
+    if (!result.ok) {
+      setMessage(REASON_MESSAGES[result.reason] || 'That job could not be booked.');
+      return;
+    }
+    setJobs((current) => [...current, result.job]);
+    setCustomer('');
+    setPhone('');
+    setBike('');
+    setPromisedBy('');
+    setSelectedServices([]);
+    setPartQuantities({});
+    setMessage(`Job #${result.job.id} booked — estimate ${formatPriceCents(result.job.estimate_cents)}.`);
+  }
+
+  function apply(action, id, successText) {
+    const result = action(jobs, id);
+    if (!result.ok) {
+      setMessage(REASON_MESSAGES[result.reason] || 'That did not work.');
+      return;
+    }
+    setJobs(result.jobs);
+    setMessage(successText);
+  }
+
+  const queue = workshopQueue(jobs);
+  const takings = collectedRevenueCents(jobs);
+
+  return (
+    <div>
+      <h2>Bike Repair Board</h2>
+      <p>
+        Book a repair, watch it move through booked, in progress, ready
+        and collected — and see what the shop has taken from the bikes
+        that already left.
+      </p>
+
+      {message && <p>{message}</p>}
+      {saveFailed && (
+        <p>Warning: the board could not be saved — jobs will be lost if this tab closes.</p>
+      )}
+
+      <h3>Book a job</h3>
+      <label>
+        Customer
+        <input value={customer} onChange={(event) => setCustomer(event.target.value)} />
+      </label>
+      <label>
+        Phone (optional)
+        <input value={phone} onChange={(event) => setPhone(event.target.value)} />
+      </label>
+      <label>
+        Bike
+        <input
+          value={bike}
+          onChange={(event) => setBike(event.target.value)}
+          placeholder="e.g. Giant road bike, blue"
+        />
+      </label>
+      <label>
+        Promised by (optional)
+        <input
+          type="date"
+          value={promisedBy}
+          onChange={(event) => setPromisedBy(event.target.value)}
+        />
+      </label>
+
+      <fieldset>
+        <legend>Services</legend>
+        {SERVICES.map((service) => (
+          <label key={service.id}>
+            <input
+              type="checkbox"
+              checked={selectedServices.includes(service.id)}
+              onChange={() => toggleService(service.id)}
+            />
+            {service.name} — {formatPriceCents(service.price_cents)} ({service.minutes} min)
+          </label>
+        ))}
+      </fieldset>
+
+      <fieldset>
+        <legend>Parts (optional)</legend>
+        {PARTS.map((part) => (
+          <label key={part.id}>
+            {part.name} — {formatPriceCents(part.price_cents)}
+            <input
+              type="number"
+              min="0"
+              value={partQuantities[part.id] || ''}
+              onChange={(event) => setPartQty(part.id, event.target.value)}
+            />
+          </label>
+        ))}
+      </fieldset>
+
+      <button type="button" onClick={bookJob}>
+        Book job
+      </button>
+
+      <h3>Workshop board ({queue.length} on the board)</h3>
+      {queue.length === 0 ? (
+        <p>No jobs on the board yet — book the first one above.</p>
+      ) : (
+        <ul>
+          {queue.map((job) => (
+            <li key={job.id}>
+              <strong>#{job.id} — {job.customer}</strong> ({job.bike}) —{' '}
+              {STATUS_LABELS[job.status]} — estimate{' '}
+              {formatPriceCents(job.estimate_cents)} ({jobMinutes(job)} min)
+              {job.promisedBy && <> — promised {job.promisedBy}</>}
+              <br />
+              {job.services.map((line) => line.name).join(', ')}
+              {job.parts.length > 0 && (
+                <>; parts: {job.parts.map((line) => `${line.name} x${line.qty}`).join(', ')}</>
+              )}
+              <br />
+              {job.status !== 'collected' && NEXT_STEP[job.status] && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const nextStatus = STATUS_FLOW[STATUS_FLOW.indexOf(job.status) + 1];
+                    apply(advanceJob, job.id, `Job #${job.id} moved to ${STATUS_LABELS[nextStatus]}.`);
+                  }}
+                >
+                  {NEXT_STEP[job.status]}
+                </button>
+              )}
+              {job.status === 'in-progress' && (
+                <button
+                  type="button"
+                  onClick={() => apply(holdJob, job.id, `Job #${job.id} is waiting for a part.`)}
+                >
+                  Hold for part
+                </button>
+              )}
+              {job.status === 'awaiting-parts' && (
+                <button
+                  type="button"
+                  onClick={() => apply(resumeJob, job.id, `Job #${job.id} is back in progress.`)}
+                >
+                  Part arrived — resume
+                </button>
+              )}
+              {job.status !== 'ready' && (
+                <button
+                  type="button"
+                  onClick={() => apply(cancelJob, job.id, `Job #${job.id} cancelled.`)}
+                >
+                  Cancel
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+
+      <h3>Takings</h3>
+      <p>Collected jobs today: {formatPriceCents(takings)}</p>
+    </div>
+  );
+}
