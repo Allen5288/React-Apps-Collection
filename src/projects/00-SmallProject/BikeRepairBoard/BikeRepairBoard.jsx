@@ -20,8 +20,10 @@
 // CafeOrderBoard's storage.js; day 1 keeps them inline so the board
 // works end to end from the first commit.
 //
-// Not wired into src/App.js yet — the route is a day-2 step, as it
-// was for CafeOrderBoard.
+// The board can be narrowed with a status filter and a search box
+// (customer, bike or job number) — the filters live in filters.js as
+// pure functions, and the screen only holds the two filter values as
+// state. Wired into src/App.js at /bikeRepairBoard.
 import { useEffect, useState } from 'react';
 import { SERVICES, PARTS } from './services.js';
 import {
@@ -37,6 +39,7 @@ import {
   STATUS_FLOW,
   STATUS_LABELS,
 } from './jobs.js';
+import { filterJobs, FILTER_STATUSES } from './filters.js';
 
 const STORAGE_KEY = 'bike-repair-board-v1';
 
@@ -84,6 +87,8 @@ export default function BikeRepairBoard() {
   );
   const [message, setMessage] = useState('');
   const [saveFailed, setSaveFailed] = useState(false);
+  const [statusFilter, setStatusFilter] = useState('all');
+  const [searchQuery, setSearchQuery] = useState('');
 
   useEffect(() => {
     try {
@@ -140,6 +145,7 @@ export default function BikeRepairBoard() {
   }
 
   const queue = workshopQueue(jobs);
+  const visibleQueue = filterJobs(queue, { status: statusFilter, query: searchQuery });
   const takings = collectedRevenueCents(jobs);
 
   return (
@@ -215,12 +221,32 @@ export default function BikeRepairBoard() {
         Book job
       </button>
 
-      <h3>Workshop board ({queue.length} on the board)</h3>
+      <h3>Workshop board ({visibleQueue.length} of {queue.length} on the board)</h3>
+      <label>
+        Show
+        <select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}>
+          {FILTER_STATUSES.map((status) => (
+            <option key={status} value={status}>
+              {status === 'all' ? 'All statuses' : STATUS_LABELS[status]}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label>
+        Search
+        <input
+          value={searchQuery}
+          onChange={(event) => setSearchQuery(event.target.value)}
+          placeholder="Customer, bike or job #"
+        />
+      </label>
       {queue.length === 0 ? (
         <p>No jobs on the board yet — book the first one above.</p>
+      ) : visibleQueue.length === 0 ? (
+        <p>No jobs match that filter or search — clear the search or pick another status.</p>
       ) : (
         <ul>
-          {queue.map((job) => (
+          {visibleQueue.map((job) => (
             <li key={job.id}>
               <strong>#{job.id} — {job.customer}</strong> ({job.bike}) —{' '}
               {STATUS_LABELS[job.status]} — estimate{' '}
