@@ -87,11 +87,61 @@ CafeOrderBoard's `storage.js`.
 19 new tests; 19 in total. Run them with `node --test jobs.test.js`
 from this folder — no browser, no build step.
 
+## 2026-12-12 — Day 2: App route + queue filters and search
+
+The board is now reachable from the app: `src/App.js` gains the
+import and a `/bikeRepairBoard` route, next to the other small
+projects, so the case no longer has to be imported directly to
+run.
+
+A busy board is hard to scan, so the screen now has two controls
+above the queue, both wired to the same filtered view:
+
+- **Status filter** — a dropdown over the four stages that appear
+  on the board (All statuses, Booked, In progress, Awaiting parts,
+  Ready). Picking one shows only jobs at that stage.
+- **Search** — one box that matches a customer name, a bike, or a
+  job number, case-insensitively. Typing `sam` finds Sam's job,
+  `trek` finds the red Trek, and `2` or `#2` finds job 2. Clearing
+  the box restores the full board.
+
+The logic lives in a new pure module, `filters.js`, in the same
+shape as `jobs.js` — no React, no localStorage, so it is covered
+by `node --test` instead of needing a browser:
+
+- `filterJobs(jobs, { status, query })` — keeps a job only when
+  it passes the status filter AND the search. `status: 'all'` (the
+  default) means no status filter, and an empty search matches
+  everything. An unknown status matches nothing, rather than
+  silently showing the whole board. The search trims the query,
+  lowercases it and strips a leading `#`, then matches a
+  case-insensitive substring of the customer or bike, or the job
+  id exactly. The input list is never mutated and the order it
+  arrives in (the `workshopQueue` order) is kept.
+- `FILTER_STATUSES` — the dropdown options: `'all'` plus the five
+  statuses, in flow order.
+
+The screen holds the two filter values as state and shows
+`N of M on the board`, so it is always clear when a filter is
+hiding jobs. When the board has jobs but none match, it says so
+("No jobs match that filter or search — clear the search or pick
+another status") instead of looking empty. Collected jobs can be
+filtered to as well, even though they sit off the board — the
+filter runs over the queue, and collected jobs sit off the board —
+they count in the takings only — so the status filter covers the
+four on-board stages, not Collected. Note the search does
+not match on phone number: the three things a customer says at
+the counter are a name, a bike, or a job number.
+
+10 new tests; 29 in total. Run them with
+`node --test jobs.test.js filters.test.js` from this folder — no
+browser, no build step.
+
 ## 5-day plan
 
-- **Day 2 (12 Dec):** the route in `src/App.js`, plus workshop
-  filters (by status) and search (by customer, bike or job number),
-  following CafeOrderBoard day 2.
+- **Day 2 (12 Dec):** done — the route in `src/App.js`, plus
+  workshop filters (by status) and search (by customer, bike or
+  job number).
 - **Day 3 (13 Dec):** edit a job (change services/parts while
   booked or in-progress, same id, estimate recomputed) and flag
   jobs whose promised date has passed.
@@ -104,9 +154,6 @@ from this folder — no browser, no build step.
 
 ## Limits (honest)
 
-- The board is not wired into `src/App.js` yet — the route is a
-  day-2 step, as it was for CafeOrderBoard. Until then, run it by
-  importing `BikeRepairBoard` directly.
 - Prices are invented for a fictional bike shop, not a real shop's
   price list.
 - Jobs live in localStorage only: one browser, one device, no
@@ -114,5 +161,5 @@ from this folder — no browser, no build step.
   when a bike is ready, and no payment handling — the estimate is
   a quote, not an invoice.
 - The component was parse-checked with esbuild, not rendered in a
-  browser; the job rules are covered by `node --test`, the screen
-  itself is not.
+  browser; the job rules and the filters are covered by
+  `node --test`, the screen itself is not.
