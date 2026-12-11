@@ -28,6 +28,7 @@ import CafeOrderBoard from "./projects/00-SmallProject/CafeOrderBoard/CafeOrderB
 import DebouncedSearch from "./projects/00-SmallProject/DebouncedSearch/DebouncedSearch.jsx";
 import SalonBooking from "./projects/00-SmallProject/SalonBooking/SalonBooking.jsx";
 import ShopCatalogue from "./projects/00-SmallProject/ShopCatalogue/ShopCatalogue.jsx";
+import BikeRepairBoard from "./projects/00-SmallProject/BikeRepairBoard/BikeRepairBoard.jsx";
 
 export default function App() {
   // Always use /React-Apps-Collection as basename for both development and production
@@ -42,6 +43,7 @@ export default function App() {
         <Route path="/salonBooking" element={<SalonBooking />} />
         <Route path="/shopCatalogue" element={<ShopCatalogue />} />
         <Route path="/cafeOrderBoard" element={<CafeOrderBoard />} />
+        <Route path="/bikeRepairBoard" element={<BikeRepairBoard />} />
         <Route path="/debouncedSearch" element={<DebouncedSearch />} />
         <Route path="/reactEssentials" element={<ReactEssentials />} />
         <Route path="/ticTacToe" element={<TicTacToe />} />
