@@ -9,6 +9,9 @@ import {
   holdJob,
   resumeJob,
   cancelJob,
+  editJob,
+  isOverdue,
+  overdueJobs,
   workshopQueue,
   collectedRevenueCents,
   jobTotal,
@@ -195,4 +198,109 @@ test('labour minutes add up across services', () => {
   const job = bookJob({ services: ['standard-service', 'wheel-true'] });
   assert.equal(jobMinutes(job), 90);
   assert.equal(job.estimate_cents, 8900 + 3000 + 3600);
+});
+
+test('edit a booked job: same id/status/createdAt, estimate recomputed', () => {
+  const job = bookJob();
+  const result = editJob([job], 1, {
+    services: ['full-service'],
+    parts: [{ partId: 'chain-11spd', qty: 1 }],
+  });
+  assert.equal(result.ok, true);
+  const edited = result.jobs[0];
+  assert.equal(edited.id, job.id);
+  assert.equal(edited.status, 'booked');
+  assert.equal(edited.createdAt, job.createdAt);
+  assert.equal(edited.estimate_cents, 14900 + 4500);
+});
+
+test('edit an in-progress job succeeds', () => {
+  const jobs = advanceJob([bookJob()], 1).jobs;
+  const result = editJob(jobs, 1, { services: ['standard-service', 'wheel-true'] });
+  assert.equal(result.ok, true);
+  assert.equal(result.jobs[0].status, 'in-progress');
+  assert.equal(result.jobs[0].estimate_cents, 8900 + 3000 + 3600);
+});
+
+test('awaiting-parts, ready and collected jobs cannot be edited', () => {
+  let jobs = advanceJob([bookJob()], 1).jobs;
+  jobs = holdJob(jobs, 1).jobs;
+  assert.equal(editJob(jobs, 1, { phone: '0400' }).reason, 'cannot-edit');
+  jobs = resumeJob(jobs, 1).jobs;
+  jobs = advanceJob(jobs, 1).jobs; // ready
+  assert.equal(editJob(jobs, 1, { phone: '0400' }).reason, 'cannot-edit');
+  jobs = advanceJob(jobs, 1).jobs; // collected
+  assert.equal(editJob(jobs, 1, { phone: '0400' }).reason, 'cannot-edit');
+});
+
+test('editing an unknown job returns unknown-job', () => {
+  assert.equal(editJob([bookJob()], 99, { phone: '0400' }).reason, 'unknown-job');
+});
+
+test('invalid edits return the booking reasons and leave the list unchanged', () => {
+  const jobs = [bookJob()];
+  const before = JSON.stringify(jobs);
+  assert.equal(editJob(jobs, 1, { services: [] }).reason, 'empty-services');
+  assert.equal(editJob(jobs, 1, { parts: [{ partId: 'saddle', qty: 1 }] }).reason, 'unknown-part');
+  assert.equal(editJob(jobs, 1, { parts: [{ partId: 'chain-8spd', qty: 0 }] }).reason, 'invalid-part-qty');
+  assert.equal(editJob(jobs, 1, { customer: '  ' }).reason, 'missing-customer');
+  assert.equal(JSON.stringify(jobs), before);
+});
+
+test('a partial edit keeps the other fields and the original price snapshots', () => {
+  const job = bookJob();
+  const result = editJob([job], 1, { phone: '0400 111 222' });
+  assert.equal(result.ok, true);
+  const edited = result.jobs[0];
+  assert.equal(edited.phone, '0400 111 222');
+  assert.equal(edited.customer, job.customer);
+  assert.equal(edited.bike, job.bike);
+  assert.equal(edited.promisedBy, job.promisedBy);
+  assert.deepEqual(edited.services, job.services);
+  assert.deepEqual(edited.parts, job.parts);
+  assert.equal(edited.estimate_cents, 12500);
+});
+
+test('promised date and phone can be cleared by an edit', () => {
+  const job = bookJob();
+  const cleared = editJob([job], 1, { promisedBy: '', phone: '' });
+  assert.equal(cleared.ok, true);
+  assert.equal(cleared.jobs[0].promisedBy, null);
+  assert.equal(cleared.jobs[0].phone, '');
+  const clearedNull = editJob([job], 1, { promisedBy: null });
+  assert.equal(clearedNull.jobs[0].promisedBy, null);
+});
+
+test('editJob does not mutate the input list or job', () => {
+  const jobs = [bookJob()];
+  const before = JSON.stringify(jobs);
+  editJob(jobs, 1, { services: ['full-service'], parts: [] });
+  assert.equal(JSON.stringify(jobs), before);
+});
+
+test('overdue: promised before today and unfinished; due today is not overdue', () => {
+  const base = bookJob({ promisedBy: '2026-12-12' });
+  for (const status of ['booked', 'in-progress', 'awaiting-parts']) {
+    assert.equal(isOverdue({ ...base, status }, '2026-12-13'), true);
+  }
+  assert.equal(isOverdue(base, '2026-12-12'), false); // due today
+  assert.equal(isOverdue(base, '2026-12-11'), false); // due tomorrow
+  assert.equal(isOverdue({ ...base, promisedBy: null }, '2026-12-13'), false);
+});
+
+test('ready and collected jobs are never overdue', () => {
+  const base = bookJob({ promisedBy: '2026-12-01' });
+  assert.equal(isOverdue({ ...base, status: 'ready' }, '2026-12-13'), false);
+  assert.equal(isOverdue({ ...base, status: 'collected' }, '2026-12-13'), false);
+});
+
+test('overdueJobs returns only overdue unfinished jobs, in order', () => {
+  const late1 = { ...bookJob({ promisedBy: '2026-12-10' }), id: 1 };
+  const due = { ...bookJob({ promisedBy: '2026-12-13' }), id: 2 };
+  const lateReady = { ...bookJob({ promisedBy: '2026-12-09' }), id: 3, status: 'ready' };
+  const late2 = { ...bookJob({ promisedBy: '2026-12-11' }), id: 4, status: 'in-progress' };
+  assert.deepEqual(
+    overdueJobs([late1, due, lateReady, late2], '2026-12-13').map((job) => job.id),
+    [1, 4],
+  );
 });

@@ -32,6 +32,14 @@
 // Collected jobs are off the board; they count towards the takings
 // only.
 //
+// A booked or in-progress job can be EDITED — services and parts
+// change, the id, status and created date do not, and the estimate
+// is recomputed from the new lines. Once a job is awaiting parts,
+// ready or collected it can no longer be edited: the parts are
+// ordered, the work is done, or the bike has left. A job whose
+// promised date has passed while the work is unfinished is OVERDUE;
+// due today is not overdue, and ready/collected jobs never are.
+//
 // Every failure returns a named reason, not a thrown error, so the
 // UI can show the right message for each one instead of a generic
 // "something went wrong". The job list is treated as immutable: a
@@ -106,6 +114,31 @@ function validateJob({ customer, bike, services, parts, promisedBy }) {
   return { ok: true };
 }
 
+// Snapshot lines for a set of service ids and part quantities, from
+// the price list as it stands now. Shared by createJob and editJob
+// so snapshotting exists in exactly one place.
+function buildLines(services, parts) {
+  const serviceLines = services.map((serviceId) => {
+    const service = getService(serviceId);
+    return {
+      serviceId: service.id,
+      name: service.name,
+      price_cents: service.price_cents,
+      minutes: service.minutes,
+    };
+  });
+  const partLines = (parts || []).map((part) => {
+    const cataloguePart = getPart(part.partId);
+    return {
+      partId: cataloguePart.id,
+      name: cataloguePart.name,
+      price_cents: cataloguePart.price_cents,
+      qty: part.qty,
+    };
+  });
+  return { serviceLines, partLines };
+}
+
 // Creates the job (with an id) when valid, otherwise returns the
 // validation failure unchanged — the caller checks `ok` and never
 // has to catch. Service and part lines are snapshots of the price
@@ -117,24 +150,7 @@ export function createJob(
   const validation = validateJob({ customer, bike, services, parts, promisedBy });
   if (!validation.ok) return validation;
   const nextId = jobs.reduce((max, job) => Math.max(max, job.id), 0) + 1;
-  const serviceLines = services.map((serviceId) => {
-    const service = getService(serviceId);
-    return {
-      serviceId: service.id,
-      name: service.name,
-      price_cents: service.price_cents,
-      minutes: service.minutes,
-    };
-  });
-  const partLines = parts.map((part) => {
-    const cataloguePart = getPart(part.partId);
-    return {
-      partId: cataloguePart.id,
-      name: cataloguePart.name,
-      price_cents: cataloguePart.price_cents,
-      qty: part.qty,
-    };
-  });
+  const { serviceLines, partLines } = buildLines(services, parts);
   const job = {
     id: nextId,
     customer: customer.trim(),
@@ -216,6 +232,81 @@ export function cancelJob(jobs, id) {
     return { ok: false, reason: 'cannot-cancel' };
   }
   return { ok: true, jobs: jobs.filter((item) => item.id !== id) };
+}
+
+// Edits a booked or in-progress job. Changes merge over the existing
+// job: an omitted field keeps its current value, while
+// promisedBy: '' (or null) and phone: '' clear those fields. The
+// merged values go through the same validation as a new booking, so
+// the named reasons match and a failed edit leaves the list
+// untouched. If services/parts are omitted the original snapshot
+// lines are kept — a phone-only edit must not re-price the job from
+// today's price list; if they are provided, lines are re-snapshotted.
+// Id, status and createdAt never change; the estimate is recomputed.
+export function editJob(jobs, id, changes = {}) {
+  const job = findJob(jobs, id);
+  if (!job) return { ok: false, reason: 'unknown-job' };
+  if (job.status !== 'booked' && job.status !== 'in-progress') {
+    return { ok: false, reason: 'cannot-edit' };
+  }
+  const merged = {
+    customer: changes.customer !== undefined ? changes.customer : job.customer,
+    phone: changes.phone !== undefined ? changes.phone : job.phone,
+    bike: changes.bike !== undefined ? changes.bike : job.bike,
+    services:
+      changes.services !== undefined
+        ? changes.services
+        : job.services.map((line) => line.serviceId),
+    parts:
+      changes.parts !== undefined
+        ? changes.parts
+        : job.parts.map((line) => ({ partId: line.partId, qty: line.qty })),
+    promisedBy:
+      changes.promisedBy !== undefined ? changes.promisedBy : job.promisedBy,
+  };
+  const validation = validateJob(merged);
+  if (!validation.ok) return validation;
+  const lines =
+    changes.services !== undefined || changes.parts !== undefined
+      ? buildLines(merged.services, merged.parts)
+      : { serviceLines: job.services, partLines: job.parts };
+  const edited = {
+    ...job,
+    customer: merged.customer.trim(),
+    phone: merged.phone ? merged.phone.trim() : '',
+    bike: merged.bike.trim(),
+    services: lines.serviceLines,
+    parts: lines.partLines,
+    promisedBy: merged.promisedBy || null,
+  };
+  edited.estimate_cents = jobTotal(edited);
+  return {
+    ok: true,
+    jobs: jobs.map((item) => (item.id === id ? edited : item)),
+  };
+}
+
+function todayString(today) {
+  if (typeof today === 'string') return today.slice(0, 10);
+  const date = today instanceof Date ? today : new Date();
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+// Overdue means the promised date is before today and the work is
+// not finished. Calendar dates are compared as YYYY-MM-DD strings —
+// Date.parse on that shape is UTC midnight, which would flag a job
+// a day early in Sydney. Due today is not overdue; ready and
+// collected jobs never are.
+export function isOverdue(job, today = new Date()) {
+  if (!job.promisedBy) return false;
+  if (job.status === 'ready' || job.status === 'collected') return false;
+  return String(job.promisedBy).slice(0, 10) < todayString(today);
+}
+
+// The overdue jobs, in the order they arrive.
+export function overdueJobs(jobs, today = new Date()) {
+  return jobs.filter((job) => isOverdue(job, today));
 }
 
 // The workshop board: jobs still in the shop, ready first (bikes

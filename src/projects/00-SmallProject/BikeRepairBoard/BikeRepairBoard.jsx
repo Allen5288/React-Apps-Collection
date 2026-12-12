@@ -24,6 +24,12 @@
 // (customer, bike or job number) — the filters live in filters.js as
 // pure functions, and the screen only holds the two filter values as
 // state. Wired into src/App.js at /bikeRepairBoard.
+//
+// A booked or in-progress job can be edited: the booking form is
+// reused in edit mode (editingId set), and saving keeps the same id
+// and status with the estimate recomputed. Jobs whose promised date
+// has passed while unfinished are flagged overdue, with a count by
+// the board heading and a badge on the job.
 import { useEffect, useState } from 'react';
 import { SERVICES, PARTS } from './services.js';
 import {
@@ -32,6 +38,9 @@ import {
   holdJob,
   resumeJob,
   cancelJob,
+  editJob,
+  isOverdue,
+  overdueJobs,
   workshopQueue,
   collectedRevenueCents,
   formatPriceCents,
@@ -67,6 +76,7 @@ const REASON_MESSAGES = {
   'cannot-hold': 'Only a job in progress can be put on hold.',
   'not-on-hold': 'That job is not waiting for a part.',
   'cannot-cancel': 'A ready or collected job cannot be cancelled.',
+  'cannot-edit': 'Only a booked or in-progress job can be edited.',
 };
 
 const NEXT_STEP = {
@@ -89,6 +99,7 @@ export default function BikeRepairBoard() {
   const [saveFailed, setSaveFailed] = useState(false);
   const [statusFilter, setStatusFilter] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const [editingId, setEditingId] = useState(null);
 
   useEffect(() => {
     try {
@@ -112,10 +123,47 @@ export default function BikeRepairBoard() {
     setPartQuantities((current) => ({ ...current, [partId]: qty }));
   }
 
-  function bookJob() {
+  function clearForm() {
+    setCustomer('');
+    setPhone('');
+    setBike('');
+    setPromisedBy('');
+    setSelectedServices([]);
+    setPartQuantities({});
+    setEditingId(null);
+  }
+
+  function startEdit(job) {
+    setCustomer(job.customer);
+    setPhone(job.phone || '');
+    setBike(job.bike);
+    setPromisedBy(job.promisedBy || '');
+    setSelectedServices(job.services.map((line) => line.serviceId));
+    setPartQuantities(
+      Object.fromEntries(job.parts.map((line) => [line.partId, line.qty])),
+    );
+    setEditingId(job.id);
+    setMessage(`Editing job #${job.id}.`);
+  }
+
+  function submitJob() {
     const parts = Object.entries(partQuantities)
       .filter(([, qty]) => qty > 0)
       .map(([partId, qty]) => ({ partId, qty }));
+    if (editingId !== null) {
+      const result = editJob(jobs, editingId, {
+        customer, phone, bike, services: selectedServices, parts, promisedBy,
+      });
+      if (!result.ok) {
+        setMessage(REASON_MESSAGES[result.reason] || 'That job could not be updated.');
+        return;
+      }
+      const edited = result.jobs.find((job) => job.id === editingId);
+      setJobs(result.jobs);
+      clearForm();
+      setMessage(`Job #${edited.id} updated — estimate ${formatPriceCents(edited.estimate_cents)}.`);
+      return;
+    }
     const result = createJob(
       { customer, phone, bike, services: selectedServices, parts, promisedBy },
       jobs,
@@ -125,12 +173,7 @@ export default function BikeRepairBoard() {
       return;
     }
     setJobs((current) => [...current, result.job]);
-    setCustomer('');
-    setPhone('');
-    setBike('');
-    setPromisedBy('');
-    setSelectedServices([]);
-    setPartQuantities({});
+    clearForm();
     setMessage(`Job #${result.job.id} booked — estimate ${formatPriceCents(result.job.estimate_cents)}.`);
   }
 
@@ -147,6 +190,7 @@ export default function BikeRepairBoard() {
   const queue = workshopQueue(jobs);
   const visibleQueue = filterJobs(queue, { status: statusFilter, query: searchQuery });
   const takings = collectedRevenueCents(jobs);
+  const overdue = overdueJobs(jobs);
 
   return (
     <div>
@@ -162,7 +206,7 @@ export default function BikeRepairBoard() {
         <p>Warning: the board could not be saved — jobs will be lost if this tab closes.</p>
       )}
 
-      <h3>Book a job</h3>
+      <h3>{editingId !== null ? `Edit job #${editingId}` : 'Book a job'}</h3>
       <label>
         Customer
         <input value={customer} onChange={(event) => setCustomer(event.target.value)} />
@@ -217,11 +261,16 @@ export default function BikeRepairBoard() {
         ))}
       </fieldset>
 
-      <button type="button" onClick={bookJob}>
-        Book job
+      <button type="button" onClick={submitJob}>
+        {editingId !== null ? 'Save changes' : 'Book job'}
       </button>
+      {editingId !== null && (
+        <button type="button" onClick={clearForm}>
+          Cancel edit
+        </button>
+      )}
 
-      <h3>Workshop board ({visibleQueue.length} of {queue.length} on the board)</h3>
+      <h3>Workshop board ({visibleQueue.length} of {queue.length} on the board){overdue.length > 0 && <> — {overdue.length} overdue</>}</h3>
       <label>
         Show
         <select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}>
@@ -251,7 +300,12 @@ export default function BikeRepairBoard() {
               <strong>#{job.id} — {job.customer}</strong> ({job.bike}) —{' '}
               {STATUS_LABELS[job.status]} — estimate{' '}
               {formatPriceCents(job.estimate_cents)} ({jobMinutes(job)} min)
-              {job.promisedBy && <> — promised {job.promisedBy}</>}
+              {job.promisedBy &&
+                (isOverdue(job) ? (
+                  <> — <strong>Overdue — promised {job.promisedBy}</strong></>
+                ) : (
+                  <> — promised {job.promisedBy}</>
+                ))}
               <br />
               {job.services.map((line) => line.name).join(', ')}
               {job.parts.length > 0 && (
@@ -283,6 +337,11 @@ export default function BikeRepairBoard() {
                   onClick={() => apply(resumeJob, job.id, `Job #${job.id} is back in progress.`)}
                 >
                   Part arrived — resume
+                </button>
+              )}
+              {(job.status === 'booked' || job.status === 'in-progress') && (
+                <button type="button" onClick={() => startEdit(job)}>
+                  Edit
                 </button>
               )}
               {job.status !== 'ready' && (
