@@ -137,14 +137,52 @@ the counter are a name, a bike, or a job number.
 `node --test jobs.test.js filters.test.js` from this folder — no
 browser, no build step.
 
+## 2026-12-13 — Day 3: edit a job + overdue promised dates
+
+Real jobs change after booking — an extra service, a different
+part — so a booked or in-progress job can now be edited. The
+screen reuses the booking form in edit mode: **Edit** on the job
+loads it into the form, **Save changes** writes it back with the
+same id, status and created date, and the estimate is recomputed
+in integer cents from the new lines. **Cancel edit** abandons the
+change. Once a job is awaiting parts, ready or collected it can
+no longer be edited — the parts are ordered, the work is done, or
+the bike has left — and the screen says so instead of offering a
+button that would fail.
+
+The rules are three new pure functions in `jobs.js`:
+
+- `editJob(jobs, id, changes)` — changes merge over the existing
+  job, so a partial edit (phone only) keeps everything else,
+  including the original price snapshot lines: a phone-only edit
+  must not re-price the job from today's price list. When services
+  or parts are provided, lines are re-snapshotted. The merged
+  values go through the same validation as a new booking, so the
+  named reasons match (`empty-services`, `unknown-part`, …), a
+  failed edit leaves the list untouched, and `promisedBy: ''` /
+  `phone: ''` clear those fields. Unknown id → `unknown-job`;
+  wrong status → `cannot-edit`.
+- `isOverdue(job, today)` — the promised date is before today and
+  the work is unfinished. Due today is not overdue; ready and
+  collected jobs never are. Dates are compared as `YYYY-MM-DD`
+  strings, because `Date.parse` on that shape is UTC midnight and
+  would flag a job a day early in Sydney.
+- `overdueJobs(jobs, today)` — the overdue jobs, in board order.
+  The screen shows `N overdue` by the board heading and an
+  **Overdue — promised <date>** badge on each late job.
+
+11 new tests; 40 in total. Run them with
+`node --test jobs.test.js filters.test.js` from this folder — no
+browser, no build step.
+
 ## 5-day plan
 
 - **Day 2 (12 Dec):** done — the route in `src/App.js`, plus
   workshop filters (by status) and search (by customer, bike or
   job number).
-- **Day 3 (13 Dec):** edit a job (change services/parts while
-  booked or in-progress, same id, estimate recomputed) and flag
-  jobs whose promised date has passed.
+- **Day 3 (13 Dec):** done — edit a job (change services/parts
+  while booked or in-progress, same id, estimate recomputed) and
+  flag jobs whose promised date has passed.
 - **Day 4 (14 Dec):** persistence polish — load/save in their own
   `storage.js` module, malformed stored jobs dropped — plus a demo
   seed ("Try demo jobs") built through the normal job rules.
@@ -161,5 +199,5 @@ browser, no build step.
   when a bike is ready, and no payment handling — the estimate is
   a quote, not an invoice.
 - The component was parse-checked with esbuild, not rendered in a
-  browser; the job rules and the filters are covered by
-  `node --test`, the screen itself is not.
+  browser; the job rules, filters, edit and overdue logic are
+  covered by `node --test`, the screen itself is not.
