@@ -175,6 +175,37 @@ The rules are three new pure functions in `jobs.js`:
 `node --test jobs.test.js filters.test.js` from this folder — no
 browser, no build step.
 
+## 2026-12-14 — Day 4: persistence polish + demo seed
+
+The load/save that were inline in the component on day 1 now live
+in their own module, `storage.js`, in the same shape as
+CafeOrderBoard's — and under the same key, `bike-repair-board-v1`,
+so jobs already saved in a browser survive the move. Loading never
+writes: a corrupt entry loads as an empty board and is left in
+place to inspect, and the screen no longer saves on first render,
+so a corrupt entry is not overwritten before anyone has had a
+chance to look at it. Only well-formed jobs are kept — numeric id,
+customer and bike, proper service/part snapshot lines, a status
+the board knows (awaiting-parts included; it is not in the main
+flow), and an estimate that matches its lines. Anything else is
+dropped rather than allowed to break the queue order, the overdue
+flag or the takings, and duplicate ids keep the first job only. A
+failed save returns false and the screen warns, instead of
+throwing.
+
+"Try demo jobs" (`seedDemo.js`) loads six jobs for a busy workshop
+day — collected, ready, in progress, awaiting parts and two
+booked — built through the normal job rules (`createJob`,
+`advanceJob`, `holdJob`), so a demo job is only ever a job the
+rules would accept. One is promised yesterday and still
+unfinished, so the overdue flag shows too. Times are relative to
+now, seeding twice never duplicates, and "Clear demo jobs" removes
+only the seeded jobs, never a real one.
+
+30 new tests; 70 in total. Run them with
+`node --test jobs.test.js filters.test.js storage.test.js seedDemo.test.js`
+from this folder — no browser, no build step.
+
 ## 5-day plan
 
 - **Day 2 (12 Dec):** done — the route in `src/App.js`, plus
@@ -183,9 +214,9 @@ browser, no build step.
 - **Day 3 (13 Dec):** done — edit a job (change services/parts
   while booked or in-progress, same id, estimate recomputed) and
   flag jobs whose promised date has passed.
-- **Day 4 (14 Dec):** persistence polish — load/save in their own
-  `storage.js` module, malformed stored jobs dropped — plus a demo
-  seed ("Try demo jobs") built through the normal job rules.
+- **Day 4 (14 Dec):** done — persistence polish (load/save in
+  `storage.js`, malformed stored jobs dropped) plus a demo seed
+  ("Try demo jobs") built through the normal job rules.
 - **Day 5 (15 Dec):** day summary stats (takings, jobs per status,
   average estimate, busiest bench day, top service) — then the
   case is finished.

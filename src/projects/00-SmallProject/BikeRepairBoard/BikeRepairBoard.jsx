@@ -12,13 +12,17 @@
 // taken.
 //
 // Jobs persist in localStorage under one versioned key, so a refresh
-// mid-service does not wipe the board. Loading never writes: a
-// corrupt entry loads as an empty board and is left in place, and a
-// failed save returns false instead of throwing — the screen warns
-// about it rather than losing the job silently. The load/save will
-// move into their own module on a later day, in the same shape as
-// CafeOrderBoard's storage.js; day 1 keeps them inline so the board
-// works end to end from the first commit.
+// mid-service does not wipe the board. The load/save helpers live in
+// storage.js (same shape as CafeOrderBoard's storage.js): a corrupt
+// entry loads as an empty board and is left in place, a malformed
+// stored job is dropped, and a failed save returns false instead of
+// throwing — the screen warns about it rather than losing the job
+// silently.
+//
+// "Try demo jobs" (seedDemo.js) loads six sample jobs across every
+// status, so the board can be shown and tried without booking six
+// jobs by hand. Loading twice never duplicates, and "Clear demo
+// jobs" removes only the seeded ones, never a real job.
 //
 // The board can be narrowed with a status filter and a search box
 // (customer, bike or job number) — the filters live in filters.js as
@@ -30,7 +34,7 @@
 // and status with the estimate recomputed. Jobs whose promised date
 // has passed while unfinished are flagged overdue, with a count by
 // the board heading and a badge on the job.
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { SERVICES, PARTS } from './services.js';
 import {
   createJob,
@@ -49,18 +53,8 @@ import {
   STATUS_LABELS,
 } from './jobs.js';
 import { filterJobs, FILTER_STATUSES } from './filters.js';
-
-const STORAGE_KEY = 'bike-repair-board-v1';
-
-function loadJobs(storage) {
-  if (!storage) return [];
-  try {
-    const parsed = JSON.parse(storage.getItem(STORAGE_KEY));
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
-}
+import { loadJobs, saveJobs } from './storage.js';
+import { seedDemoJobs, clearDemoJobs, isDemoJob } from './seedDemo.js';
 
 const REASON_MESSAGES = {
   'missing-customer': 'Add the customer name first.',
@@ -101,12 +95,17 @@ export default function BikeRepairBoard() {
   const [searchQuery, setSearchQuery] = useState('');
   const [editingId, setEditingId] = useState(null);
 
+  const firstRender = useRef(true);
+  // Save on every change, except the first render: saving the
+  // just-loaded list back would overwrite a corrupt entry with an
+  // empty one before anyone has had a chance to look at it.
   useEffect(() => {
-    try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(jobs));
-      setSaveFailed(false);
-    } catch {
-      setSaveFailed(true);
+    if (firstRender.current) {
+      firstRender.current = false;
+      return;
+    }
+    if (typeof window !== 'undefined') {
+      setSaveFailed(!saveJobs(window.localStorage, jobs));
     }
   }, [jobs]);
 
@@ -186,6 +185,36 @@ export default function BikeRepairBoard() {
     setJobs(result.jobs);
     setMessage(successText);
   }
+
+  // Demo data: six sample jobs for a busy workshop day
+  // (seedDemo.js). Loading twice never duplicates, and clearing
+  // removes only the seeded jobs — see seedDemo.js.
+  function handleLoadDemo() {
+    const result = seedDemoJobs(jobs);
+    setJobs(result.jobs);
+    if (result.added === 0) {
+      setMessage('Demo jobs are already on the board.');
+    } else {
+      setMessage(
+        `Loaded ${result.added} demo job${result.added === 1 ? '' : 's'} for a busy workshop day — clear them with "Clear demo jobs" when you are done.`,
+      );
+    }
+  }
+
+  function handleClearDemo() {
+    const result = clearDemoJobs(jobs);
+    setJobs(result.jobs);
+    if (editingId !== null && !result.jobs.some((job) => job.id === editingId)) {
+      clearForm();
+    }
+    setMessage(
+      result.removed === 0
+        ? 'No demo jobs to clear.'
+        : `Cleared ${result.removed} demo job${result.removed === 1 ? '' : 's'} — your other jobs are untouched.`,
+    );
+  }
+
+  const hasDemoJobs = jobs.some(isDemoJob);
 
   const queue = workshopQueue(jobs);
   const visibleQueue = filterJobs(queue, { status: statusFilter, query: searchQuery });
@@ -270,6 +299,12 @@ export default function BikeRepairBoard() {
         </button>
       )}
 
+      <div>
+        <button type="button" onClick={handleLoadDemo}>Try demo jobs</button>
+        {hasDemoJobs && (
+          <button type="button" onClick={handleClearDemo}>Clear demo jobs</button>
+        )}
+      </div>
       <h3>Workshop board ({visibleQueue.length} of {queue.length} on the board){overdue.length > 0 && <> — {overdue.length} overdue</>}</h3>
       <label>
         Show
@@ -298,7 +333,7 @@ export default function BikeRepairBoard() {
           {visibleQueue.map((job) => (
             <li key={job.id}>
               <strong>#{job.id} — {job.customer}</strong> ({job.bike}) —{' '}
-              {STATUS_LABELS[job.status]} — estimate{' '}
+              {STATUS_LABELS[job.status]}{job.demo && <> — demo</>} — estimate{' '}
               {formatPriceCents(job.estimate_cents)} ({jobMinutes(job)} min)
               {job.promisedBy &&
                 (isOverdue(job) ? (
