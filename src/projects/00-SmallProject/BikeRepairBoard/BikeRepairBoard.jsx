@@ -29,6 +29,13 @@
 // pure functions, and the screen only holds the two filter values as
 // state. Wired into src/App.js at /bikeRepairBoard.
 //
+// The day summary at the bottom (summary.js) is derived from the
+// same jobs list: jobs per status, booked today, takings from
+// collected jobs, the value still on the board, average estimate,
+// overdue/due-today counts, bench minutes, top service and the
+// busiest booking day. No collected-at time is stored, so takings
+// cover every collected job on record, not only today's.
+//
 // A booked or in-progress job can be edited: the booking form is
 // reused in edit mode (editingId set), and saving keeps the same id
 // and status with the estimate recomputed. Jobs whose promised date
@@ -46,7 +53,6 @@ import {
   isOverdue,
   overdueJobs,
   workshopQueue,
-  collectedRevenueCents,
   formatPriceCents,
   jobMinutes,
   STATUS_FLOW,
@@ -55,6 +61,7 @@ import {
 import { filterJobs, FILTER_STATUSES } from './filters.js';
 import { loadJobs, saveJobs } from './storage.js';
 import { seedDemoJobs, clearDemoJobs, isDemoJob } from './seedDemo.js';
+import { daySummary, SUMMARY_STATUSES } from './summary.js';
 
 const REASON_MESSAGES = {
   'missing-customer': 'Add the customer name first.',
@@ -218,7 +225,7 @@ export default function BikeRepairBoard() {
 
   const queue = workshopQueue(jobs);
   const visibleQueue = filterJobs(queue, { status: statusFilter, query: searchQuery });
-  const takings = collectedRevenueCents(jobs);
+  const summary = daySummary(jobs);
   const overdue = overdueJobs(jobs);
 
   return (
@@ -392,8 +399,49 @@ export default function BikeRepairBoard() {
         </ul>
       )}
 
-      <h3>Takings</h3>
-      <p>Collected jobs today: {formatPriceCents(takings)}</p>
+      <h3>Day summary</h3>
+      {summary.totalJobs === 0 ? (
+        <p>No jobs yet — the summary fills in as jobs are booked.</p>
+      ) : (
+        <ul>
+          <li>
+            Jobs: {summary.totalJobs} in total, {summary.onBoardJobs} still on
+            the board ({SUMMARY_STATUSES.map(
+              (status) => `${STATUS_LABELS[status]} ${summary.countsByStatus[status]}`,
+            ).join(', ')})
+          </li>
+          <li>
+            Booked today: {summary.bookedToday} (
+            {formatPriceCents(summary.bookedTodayEstimateCents)} of estimates)
+          </li>
+          <li>
+            Takings from collected jobs: {formatPriceCents(summary.takingsCents)}{' '}
+            ({summary.collectedJobs} collected)
+          </li>
+          <li>
+            Still on the board: {formatPriceCents(summary.outstandingEstimateCents)}{' '}
+            of estimates, {summary.benchMinutesOnBoard} bench minutes
+          </li>
+          <li>Average estimate: {formatPriceCents(summary.averageEstimateCents)}</li>
+          <li>
+            Promised dates: {summary.dueTodayJobs} due today,{' '}
+            {summary.overdueJobs} overdue
+          </li>
+          {summary.topService && (
+            <li>
+              Top service: {summary.topService.name} ({summary.topService.count}{' '}
+              booked)
+            </li>
+          )}
+          {summary.busiestBenchDay && (
+            <li>
+              Busiest booking day: {summary.busiestBenchDay.date} (
+              {summary.busiestBenchDay.jobs} jobs,{' '}
+              {summary.busiestBenchDay.benchMinutes} bench minutes)
+            </li>
+          )}
+        </ul>
+      )}
     </div>
   );
 }
