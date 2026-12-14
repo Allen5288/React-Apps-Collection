@@ -206,6 +206,49 @@ only the seeded jobs, never a real one.
 `node --test jobs.test.js filters.test.js storage.test.js seedDemo.test.js`
 from this folder — no browser, no build step.
 
+## 2026-12-15 — Day 5: day summary stats — case finished
+
+At close the owner wants one glance, not a count of dockets, so
+the Takings line is now a **Day summary** derived from the same
+jobs list the board shows — it can never disagree with the board.
+The maths lives in a new pure module, `summary.js`, in the same
+shape as `jobs.js` / `filters.js`:
+
+- `daySummary(jobs, today)` — total and on-board jobs, jobs per
+  status (all five, awaiting-parts included, zero-filled), jobs
+  booked today with their estimate total, takings from collected
+  jobs, the estimate value and bench minutes still on the board,
+  the average estimate (rounded to the nearest cent, 0 — never
+  NaN — on an empty board), due-today and overdue counts, the top
+  service and the busiest booking day. Estimates are recomputed
+  from the snapshot lines, never trusted from storage, and the
+  input list is never mutated.
+- `countsByStatus(jobs)` / `topService(jobs)` /
+  `busiestBenchDay(jobs)` — the pieces, exported for testing. Top
+  service counts service lines across all jobs, ties broken by
+  name so job order never changes the answer. Busiest bench day
+  groups bench minutes by booking date, earliest date winning a
+  tie.
+
+Two honest limits shape the labels: a job records when it was
+booked (`createdAt`) but not when it was collected, so takings
+cover every collected job on record rather than strictly today's
+collections, and the busiest day is by booking date — the day the
+work arrived — not the day it was done. A job whose `createdAt`
+does not parse still counts in the totals, just in no date stat.
+
+That finishes the case: book from the price lists, move through
+booked → in-progress → ready → collected with a hold for parts,
+filter and search the board, edit while booked or in progress,
+flag overdue promises, persist across refreshes, seed a demo day,
+and close with the summary. Run it from the app at
+`/bikeRepairBoard`; book a job, or press "Try demo jobs" to see a
+busy day and its summary at once.
+
+12 new tests; 82 in total. Run them with
+`node --test jobs.test.js filters.test.js storage.test.js seedDemo.test.js summary.test.js`
+from this folder — no browser, no build step.
+
 ## 5-day plan
 
 - **Day 2 (12 Dec):** done — the route in `src/App.js`, plus
@@ -217,8 +260,8 @@ from this folder — no browser, no build step.
 - **Day 4 (14 Dec):** done — persistence polish (load/save in
   `storage.js`, malformed stored jobs dropped) plus a demo seed
   ("Try demo jobs") built through the normal job rules.
-- **Day 5 (15 Dec):** day summary stats (takings, jobs per status,
-  average estimate, busiest bench day, top service) — then the
+- **Day 5 (15 Dec):** done — day summary stats (takings, jobs per
+  status, average estimate, busiest bench day, top service). The
   case is finished.
 
 ## Limits (honest)
@@ -229,6 +272,10 @@ from this folder — no browser, no build step.
   sync, no multi-user access. There is no backend, no SMS or email
   when a bike is ready, and no payment handling — the estimate is
   a quote, not an invoice.
+- No collected-at time is stored, so takings cover every
+  collected job on record, not only today's collections, and the
+  busiest bench day groups by booking date, not completion date.
 - The component was parse-checked with esbuild, not rendered in a
-  browser; the job rules, filters, edit and overdue logic are
-  covered by `node --test`, the screen itself is not.
+  browser; the job rules, filters, edit, overdue, storage, seed
+  and summary logic are covered by `node --test`, the screen
+  itself is not.
