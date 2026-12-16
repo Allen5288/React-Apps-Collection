@@ -6,17 +6,20 @@ board shows it moving through new → arranging → ready →
 completed. Delivery is priced by zone and free over a threshold,
 and same-day delivery closes at a 2pm cut-off while same-day
 pickup stays open. At close, the takings are the completed orders
-only. Commit 1 of 5 (16 Dec 2026): the price lists, the order
-rules, the delivery fee and cut-off, persistence, and the screen.
+only. Commit 2 of 5 (17 Dec 2026): the route is wired in
+`src/App.js` at `/floristOrderBoard`, and the board can be
+filtered by status, pickup/delivery and date, and searched by
+customer, recipient or order number.
 
 ## The five-day plan
 
-- **Day 1 (16 Dec 2026, this commit):** catalogue (arrangements,
-  add-ons, delivery zones), order rules with named failure
-  reasons, delivery fee + free-delivery threshold, same-day
-  cut-off, localStorage persistence, the board screen, tests.
-- **Day 2:** wire the route in `src/App.js` + board filters and
-  search (status, fulfilment, customer/recipient/order number).
+- **Day 1 (16 Dec 2026):** catalogue (arrangements, add-ons,
+  delivery zones), order rules with named failure reasons,
+  delivery fee + free-delivery threshold, same-day cut-off,
+  localStorage persistence, the board screen, tests.
+- **Day 2 (17 Dec 2026, this commit):** wire the route in
+  `src/App.js` + board filters and search (status, fulfilment,
+  date, customer/recipient/order number).
 - **Day 3:** edit an order while it is still new or arranging +
   due-today / overdue flags against the delivery date.
 - **Day 4:** demo seed orders across every status + persistence
@@ -30,18 +33,21 @@ Orders stop living on paper dockets and sticky notes. The board
 is visible to everyone in the shop — what is new, what is on the
 bench being arranged, what is ready for the counter or the van —
 with the earliest delivery dates first, so today's flowers are
-never buried under next week's. The delivery fee is quoted from
-the same zone list the board charges from, and drops to zero once
-the order reaches the free-delivery threshold, so the customer
-is never charged a different number from the one they were
-quoted. Same-day delivery closes at 2pm, when the van run is
-planned: an order placed after that is refused with a clear
-message instead of being promised and missed, while same-day
-pickup stays open. Cancelling is only possible before an order
-is ready, so flowers that are already cut are never written off
-by accident. At close, the takings are counted from the orders
-that actually left the shop, not from the ones still on the
-board.
+never buried under next week's. When the board gets long, it can
+be narrowed to one stage, to pickups or deliveries only, to one
+day's run, or searched by the name said at the counter — the
+customer, the recipient, or the order number. The delivery fee
+is quoted from the same zone list the board charges from, and
+drops to zero once the order reaches the free-delivery
+threshold, so the customer is never charged a different number
+from the one they were quoted. Same-day delivery closes at 2pm,
+when the van run is planned: an order placed after that is
+refused with a clear message instead of being promised and
+missed, while same-day pickup stays open. Cancelling is only
+possible before an order is ready, so flowers that are already
+cut are never written off by accident. At close, the takings are
+counted from the orders that actually left the shop, not from
+the ones still on the board.
 
 ## 2026-12-16 — Day 1: price lists, order rules, delivery, screen
 
@@ -119,8 +125,50 @@ malformed stored order (including one whose totals disagree with
 its lines) is dropped, duplicate ids keep the first order only,
 and a failed save warns on screen instead of throwing.
 
-Not yet wired into `src/App.js` — that is day 2, with the board
-filters. Until then the case runs through its tests.
+## 2026-12-17 — Day 2: route, board filters and search
+
+The board is now reachable: `src/App.js` imports
+`FloristOrderBoard` and routes `/floristOrderBoard` to it, next
+to the other order boards (`/cafeOrderBoard`,
+`/bikeRepairBoard`) — two lines, no other routing change.
+
+The filtering rules live in `filters.js`, pure functions over
+the orders array in the same shape as BikeRepairBoard's
+`filters.js`:
+
+- `filterOrders(orders, { status, fulfilment, date, query })` —
+  every filter applies together. `status` is one of
+  `FILTER_STATUSES` (`all`, `new`, `arranging`, `ready` —
+  completed orders are off the board, so they are not a board
+  filter) and `fulfilment` one of `FILTER_FULFILMENTS` (`all`,
+  `pickup`, `delivery`); an unknown value matches nothing rather
+  than silently showing the whole board. `date` is one exact
+  delivery/pickup day as `YYYY-MM-DD` (empty for no date filter),
+  and a malformed date also matches nothing, so a broken control
+  fails closed instead of showing the wrong day's run. `query`
+  is a case-insensitive substring of the customer or the
+  recipient — often two different people — or the order number
+  exactly, with or without the `#`, so "#12" and "12" both find
+  order 12 while "1" does not drag in orders 10–19. The input
+  list is never mutated and its order is kept: the screen passes
+  the `orderBoard` order in, so filtering narrows the board but
+  never reshuffles it.
+- `hasActiveFilter(criteria)` — whether any control is narrowing
+  the board, so the screen can tell "the board is empty" apart
+  from "nothing matches these filters".
+
+On the screen, a "Find an order" fieldset sits above the board:
+status and pickup/delivery dropdowns, a date picker with a
+Today button for the day's run, and the search box. While a
+filter is on, the board shows "Showing X of Y orders" and a
+Clear filters button, and a no-match board says how many orders
+are still on it — a filtered-out order never looks like a lost
+one. The filter state is deliberately not persisted: a refresh
+always opens on the full board. The takings line is still
+counted from every completed order, filtered or not.
+
+Next, day 3: edit an order while it is still new or arranging,
+plus due-today / overdue flags against the delivery date.
 
 ## Running the tests
 
@@ -129,5 +177,5 @@ tests use Node's built-in runner:
 
 ```sh
 cd src/projects/00-SmallProject/FloristOrderBoard
-node --test orders.test.js storage.test.js
+node --test orders.test.js storage.test.js filters.test.js
 ```
