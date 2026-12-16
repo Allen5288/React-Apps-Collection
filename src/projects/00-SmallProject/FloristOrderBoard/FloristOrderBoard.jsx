@@ -10,6 +10,16 @@
 // (orders) and the takings are derived from it, so the screen can
 // never disagree with the board about what the shop has taken.
 //
+// The board can be narrowed with the filters in filters.js —
+// status, pickup/delivery, one exact date, and a search over
+// customer, recipient and order number. The filter controls are
+// plain component state and are never saved: a refresh always
+// opens on the full board, so an order can never look missing
+// because yesterday's filter is still on. Filtering narrows the
+// orderBoard order, it never reshuffles it, and the takings are
+// still counted from every completed order, filtered or not.
+// Wired into src/App.js at /floristOrderBoard.
+//
 // Orders persist in localStorage under one versioned key, so a
 // refresh mid-arrangement does not wipe the board. The load/save
 // helpers live in storage.js (same shape as BikeRepairBoard's
@@ -41,6 +51,12 @@ import {
   STATUS_FLOW,
   STATUS_LABELS,
 } from './orders.js';
+import {
+  filterOrders,
+  hasActiveFilter,
+  FILTER_STATUSES,
+  FILTER_FULFILMENTS,
+} from './filters.js';
 import { loadOrders, saveOrders } from './storage.js';
 
 const REASON_MESSAGES = {
@@ -65,6 +81,12 @@ const NEXT_STEP = {
   ready: 'Mark completed',
 };
 
+const FULFILMENT_LABELS = {
+  all: 'Pickup and delivery',
+  pickup: 'Pickup only',
+  delivery: 'Delivery only',
+};
+
 export default function FloristOrderBoard() {
   const [customer, setCustomer] = useState('');
   const [phone, setPhone] = useState('');
@@ -81,6 +103,11 @@ export default function FloristOrderBoard() {
   );
   const [message, setMessage] = useState('');
   const [saveFailed, setSaveFailed] = useState(false);
+  // Board filters. Deliberately not persisted — see the header.
+  const [filterStatus, setFilterStatus] = useState('all');
+  const [filterFulfilment, setFilterFulfilment] = useState('all');
+  const [filterDate, setFilterDate] = useState('');
+  const [searchQuery, setSearchQuery] = useState('');
 
   const firstRender = useRef(true);
   // Save on every change, except the first render: saving the
@@ -108,6 +135,13 @@ export default function FloristOrderBoard() {
     setQty(1);
     setAddOnQuantities({});
     setCardMessage('');
+  }
+
+  function clearFilters() {
+    setFilterStatus('all');
+    setFilterFulfilment('all');
+    setFilterDate('');
+    setSearchQuery('');
   }
 
   // The live quote, from the same pure functions the order itself
@@ -170,6 +204,14 @@ export default function FloristOrderBoard() {
   }
 
   const board = orderBoard(orders);
+  const filterCriteria = {
+    status: filterStatus,
+    fulfilment: filterFulfilment,
+    date: filterDate,
+    query: searchQuery,
+  };
+  const visibleBoard = filterOrders(board, filterCriteria);
+  const filtering = hasActiveFilter(filterCriteria);
   const takings = completedRevenueCents(orders);
 
   return (
@@ -295,11 +337,81 @@ export default function FloristOrderBoard() {
       </button>
 
       <h3>Order board ({board.length} on the board)</h3>
+
+      <fieldset>
+        <legend>Find an order</legend>
+        <label>
+          Status
+          <select
+            value={filterStatus}
+            onChange={(event) => setFilterStatus(event.target.value)}
+          >
+            {FILTER_STATUSES.map((status) => (
+              <option key={status} value={status}>
+                {status === 'all' ? 'All statuses' : STATUS_LABELS[status]}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Pickup or delivery
+          <select
+            value={filterFulfilment}
+            onChange={(event) => setFilterFulfilment(event.target.value)}
+          >
+            {FILTER_FULFILMENTS.map((option) => (
+              <option key={option} value={option}>
+                {FULFILMENT_LABELS[option]}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Delivery/pickup date
+          <input
+            type="date"
+            value={filterDate}
+            onChange={(event) => setFilterDate(event.target.value)}
+          />
+        </label>
+        <button
+          type="button"
+          onClick={() => setFilterDate(localDateString(new Date()))}
+        >
+          Today
+        </button>
+        <label>
+          Search customer, recipient or order number
+          <input
+            value={searchQuery}
+            onChange={(event) => setSearchQuery(event.target.value)}
+            placeholder="e.g. Ruby, or #12"
+          />
+        </label>
+        {filtering && (
+          <button type="button" onClick={clearFilters}>
+            Clear filters
+          </button>
+        )}
+      </fieldset>
+
+      {filtering && (
+        <p>
+          Showing {visibleBoard.length} of {board.length} orders on the
+          board.
+        </p>
+      )}
+
       {board.length === 0 ? (
         <p>No orders on the board yet — take the first one above.</p>
+      ) : visibleBoard.length === 0 ? (
+        <p>
+          No orders match these filters — the board itself still has{' '}
+          {board.length} {board.length === 1 ? 'order' : 'orders'} on it.
+        </p>
       ) : (
         <ul>
-          {board.map((order) => (
+          {visibleBoard.map((order) => (
             <li key={order.id}>
               <strong>#{order.id} — {order.recipient}</strong> (from {order.customer}
               {order.phone && <>, {order.phone}</>}) — {STATUS_LABELS[order.status]} —{' '}
