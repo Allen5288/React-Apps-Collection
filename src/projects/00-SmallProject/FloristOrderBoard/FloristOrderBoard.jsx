@@ -20,6 +20,15 @@
 // still counted from every completed order, filtered or not.
 // Wired into src/App.js at /floristOrderBoard.
 //
+// An order that is still new or arranging can be edited: the Edit
+// button loads it back into the same form, and saving runs the
+// rules in editing.js — unchanged lines keep their quoted prices,
+// a changed line is re-quoted from the price list, and a ready or
+// completed order cannot be edited at all. Orders due today and
+// overdue orders are flagged on their cards and counted above the
+// board, so the morning glance answers "what must go out, and
+// what is already late?" before anyone reads a date.
+//
 // Orders persist in localStorage under one versioned key, so a
 // refresh mid-arrangement does not wipe the board. The load/save
 // helpers live in storage.js (same shape as BikeRepairBoard's
@@ -57,6 +66,7 @@ import {
   FILTER_STATUSES,
   FILTER_FULFILMENTS,
 } from './filters.js';
+import { canEditOrder, editOrder, orderDueFlag, dueCounts } from './editing.js';
 import { loadOrders, saveOrders } from './storage.js';
 
 const REASON_MESSAGES = {
@@ -73,6 +83,7 @@ const REASON_MESSAGES = {
   'order-not-found': 'That order is no longer on the board.',
   'already-completed': 'Those flowers have already left the shop.',
   'cannot-cancel': 'A ready or completed order cannot be cancelled — the flowers are cut.',
+  'cannot-edit': 'A ready or completed order cannot be edited — the flowers are cut.',
 };
 
 const NEXT_STEP = {
@@ -85,6 +96,11 @@ const FULFILMENT_LABELS = {
   all: 'Pickup and delivery',
   pickup: 'Pickup only',
   delivery: 'Delivery only',
+};
+
+const DUE_FLAG_LABELS = {
+  'due-today': 'Due today',
+  overdue: 'Overdue',
 };
 
 export default function FloristOrderBoard() {
@@ -108,6 +124,10 @@ export default function FloristOrderBoard() {
   const [filterFulfilment, setFilterFulfilment] = useState('all');
   const [filterDate, setFilterDate] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
+  // The order loaded into the form for editing, or null when the
+  // form is taking a new order. Not persisted: a refresh always
+  // opens on a blank order form.
+  const [editingId, setEditingId] = useState(null);
 
   const firstRender = useRef(true);
   // Save on every change, except the first render: saving the
@@ -135,6 +155,7 @@ export default function FloristOrderBoard() {
     setQty(1);
     setAddOnQuantities({});
     setCardMessage('');
+    setEditingId(null);
   }
 
   function clearFilters() {
@@ -144,8 +165,38 @@ export default function FloristOrderBoard() {
     setSearchQuery('');
   }
 
+  // Loads an order back into the form. The form fields are the
+  // order's own values, so saving without touching anything is a
+  // no-op edit at the quoted prices.
+  function startEdit(order) {
+    setEditingId(order.id);
+    setCustomer(order.customer);
+    setPhone(order.phone);
+    setRecipient(order.recipient);
+    setArrangementId(order.arrangement.arrangementId);
+    setQty(order.arrangement.qty);
+    setAddOnQuantities(
+      Object.fromEntries(order.addOns.map((line) => [line.addOnId, line.qty])),
+    );
+    setFulfilment(order.fulfilment);
+    if (order.deliveryZone) setDeliveryZoneId(order.deliveryZone.zoneId);
+    setDeliveryDate(order.deliveryDate);
+    setCardMessage(order.message);
+    setMessage(
+      `Editing order #${order.id} — unchanged items keep their quoted prices.`,
+    );
+  }
+
+  function cancelEdit() {
+    clearForm();
+    setMessage('Edit cancelled — the order is unchanged.');
+  }
+
   // The live quote, from the same pure functions the order itself
   // will use, so the number under the form is the number charged.
+  // While editing, the quote is priced from today's price list;
+  // lines left unchanged keep their quoted prices on save, so the
+  // saved total can differ from this quote after a price change.
   const arrangement = getArrangement(arrangementId);
   const quoteQty = Number.isInteger(qty) && qty > 0 ? qty : 0;
   const quoteSubtotal =
@@ -161,25 +212,40 @@ export default function FloristOrderBoard() {
     fulfilment === 'delivery' &&
     quoteSubtotal >= FREE_DELIVERY_THRESHOLD_CENTS;
 
+  function formInput() {
+    return {
+      customer,
+      phone,
+      recipient,
+      arrangementId,
+      qty,
+      addOns: Object.entries(addOnQuantities)
+        .filter(([, addOnQty]) => addOnQty > 0)
+        .map(([addOnId, addOnQty]) => ({ addOnId, qty: addOnQty })),
+      fulfilment,
+      deliveryZoneId: fulfilment === 'delivery' ? deliveryZoneId : undefined,
+      deliveryDate,
+      message: cardMessage,
+    };
+  }
+
   function submitOrder() {
-    const addOns = Object.entries(addOnQuantities)
-      .filter(([, addOnQty]) => addOnQty > 0)
-      .map(([addOnId, addOnQty]) => ({ addOnId, qty: addOnQty }));
-    const result = createOrder(
-      {
-        customer,
-        phone,
-        recipient,
-        arrangementId,
-        qty,
-        addOns,
-        fulfilment,
-        deliveryZoneId: fulfilment === 'delivery' ? deliveryZoneId : undefined,
-        deliveryDate,
-        message: cardMessage,
-      },
-      orders,
-    );
+    if (editingId !== null) {
+      const result = editOrder(orders, editingId, formInput());
+      if (!result.ok) {
+        setMessage(REASON_MESSAGES[result.reason] || 'That order could not be edited.');
+        return;
+      }
+      setOrders(result.orders);
+      clearForm();
+      setMessage(
+        `Order #${result.order.id} updated for ${result.order.recipient} — ` +
+          `${formatPriceCents(result.order.total_cents)} ` +
+          `(${result.order.fulfilment} ${result.order.deliveryDate}).`,
+      );
+      return;
+    }
+    const result = createOrder(formInput(), orders);
     if (!result.ok) {
       setMessage(REASON_MESSAGES[result.reason] || 'That order could not be placed.');
       return;
@@ -200,6 +266,13 @@ export default function FloristOrderBoard() {
       return;
     }
     setOrders(result.orders);
+    // Cancelling (or advancing past editing) the order that is
+    // loaded in the form ends the edit — there is nothing left
+    // to save it onto.
+    if (id === editingId) {
+      const stillThere = result.orders.find((order) => order.id === id);
+      if (!stillThere || !canEditOrder(stillThere)) clearForm();
+    }
     setMessage(successText);
   }
 
@@ -213,6 +286,8 @@ export default function FloristOrderBoard() {
   const visibleBoard = filterOrders(board, filterCriteria);
   const filtering = hasActiveFilter(filterCriteria);
   const takings = completedRevenueCents(orders);
+  const now = new Date();
+  const due = dueCounts(orders, now);
 
   return (
     <div>
@@ -230,7 +305,7 @@ export default function FloristOrderBoard() {
         <p>Warning: the board could not be saved — orders will be lost if this tab closes.</p>
       )}
 
-      <h3>Take an order</h3>
+      <h3>{editingId !== null ? `Edit order #${editingId}` : 'Take an order'}</h3>
       <label>
         Customer
         <input value={customer} onChange={(event) => setCustomer(event.target.value)} />
@@ -330,13 +405,28 @@ export default function FloristOrderBoard() {
             ? ' + free delivery'
             : ` + ${formatPriceCents(quoteFee)} delivery`)}{' '}
         = {formatPriceCents(quoteSubtotal + quoteFee)}
+        {editingId !== null &&
+          ' (priced from today\u2019s list — unchanged items keep their quoted prices on save)'}
       </p>
 
       <button type="button" onClick={submitOrder}>
-        Place order
+        {editingId !== null ? 'Save changes' : 'Place order'}
       </button>
+      {editingId !== null && (
+        <button type="button" onClick={cancelEdit}>
+          Cancel edit
+        </button>
+      )}
 
       <h3>Order board ({board.length} on the board)</h3>
+      {(due.dueToday > 0 || due.overdue > 0) && (
+        <p>
+          {due.overdue > 0 &&
+            `${due.overdue} overdue${due.dueToday > 0 ? ', ' : ''}`}
+          {due.dueToday > 0 && `${due.dueToday} due today`}
+          {' — these go first.'}
+        </p>
+      )}
 
       <fieldset>
         <legend>Find an order</legend>
@@ -411,48 +501,58 @@ export default function FloristOrderBoard() {
         </p>
       ) : (
         <ul>
-          {visibleBoard.map((order) => (
-            <li key={order.id}>
-              <strong>#{order.id} — {order.recipient}</strong> (from {order.customer}
-              {order.phone && <>, {order.phone}</>}) — {STATUS_LABELS[order.status]} —{' '}
-              {formatPriceCents(order.total_cents)} ({orderStems(order)} stems)
-              <br />
-              {order.arrangement.name} x{order.arrangement.qty}
-              {order.addOns.length > 0 && (
-                <>; add-ons: {order.addOns.map((line) => `${line.name} x${line.qty}`).join(', ')}</>
-              )}
-              <br />
-              {order.fulfilment === 'delivery'
-                ? `Delivery ${order.deliveryDate} (${order.deliveryZone.name}, fee ${formatPriceCents(order.delivery_fee_cents)})`
-                : `Pickup ${order.deliveryDate}`}
-              {order.message && <> — card: “{order.message}”</>}
-              <br />
-              {NEXT_STEP[order.status] && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    const nextStatus =
-                      STATUS_FLOW[STATUS_FLOW.indexOf(order.status) + 1];
-                    apply(
-                      advanceOrder,
-                      order.id,
-                      `Order #${order.id} moved to ${STATUS_LABELS[nextStatus]}.`,
-                    );
-                  }}
-                >
-                  {NEXT_STEP[order.status]}
-                </button>
-              )}
-              {(order.status === 'new' || order.status === 'arranging') && (
-                <button
-                  type="button"
-                  onClick={() => apply(cancelOrder, order.id, `Order #${order.id} cancelled.`)}
-                >
-                  Cancel
-                </button>
-              )}
-            </li>
-          ))}
+          {visibleBoard.map((order) => {
+            const dueFlag = orderDueFlag(order, now);
+            return (
+              <li key={order.id}>
+                <strong>#{order.id} — {order.recipient}</strong> (from {order.customer}
+                {order.phone && <>, {order.phone}</>}) — {STATUS_LABELS[order.status]}
+                {dueFlag && <> — <strong>{DUE_FLAG_LABELS[dueFlag]}</strong></>}
+                {' — '}
+                {formatPriceCents(order.total_cents)} ({orderStems(order)} stems)
+                <br />
+                {order.arrangement.name} x{order.arrangement.qty}
+                {order.addOns.length > 0 && (
+                  <>; add-ons: {order.addOns.map((line) => `${line.name} x${line.qty}`).join(', ')}</>
+                )}
+                <br />
+                {order.fulfilment === 'delivery'
+                  ? `Delivery ${order.deliveryDate} (${order.deliveryZone.name}, fee ${formatPriceCents(order.delivery_fee_cents)})`
+                  : `Pickup ${order.deliveryDate}`}
+                {order.message && <> — card: “{order.message}”</>}
+                <br />
+                {NEXT_STEP[order.status] && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextStatus =
+                        STATUS_FLOW[STATUS_FLOW.indexOf(order.status) + 1];
+                      apply(
+                        advanceOrder,
+                        order.id,
+                        `Order #${order.id} moved to ${STATUS_LABELS[nextStatus]}.`,
+                      );
+                    }}
+                  >
+                    {NEXT_STEP[order.status]}
+                  </button>
+                )}
+                {canEditOrder(order) && (
+                  <button type="button" onClick={() => startEdit(order)}>
+                    Edit
+                  </button>
+                )}
+                {(order.status === 'new' || order.status === 'arranging') && (
+                  <button
+                    type="button"
+                    onClick={() => apply(cancelOrder, order.id, `Order #${order.id} cancelled.`)}
+                  >
+                    Cancel
+                  </button>
+                )}
+              </li>
+            );
+          })}
         </ul>
       )}
 
