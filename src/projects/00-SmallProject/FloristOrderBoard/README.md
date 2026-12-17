@@ -6,10 +6,11 @@ board shows it moving through new → arranging → ready →
 completed. Delivery is priced by zone and free over a threshold,
 and same-day delivery closes at a 2pm cut-off while same-day
 pickup stays open. At close, the takings are the completed orders
-only. Commit 2 of 5 (17 Dec 2026): the route is wired in
-`src/App.js` at `/floristOrderBoard`, and the board can be
-filtered by status, pickup/delivery and date, and searched by
-customer, recipient or order number.
+only. Commit 3 of 5 (18 Dec 2026): an order can be edited while
+it is still new or arranging, and orders due today or overdue are
+flagged on the board. The board is routed at `/floristOrderBoard`
+and can be filtered by status, pickup/delivery and date, and
+searched by customer, recipient or order number.
 
 ## The five-day plan
 
@@ -17,11 +18,12 @@ customer, recipient or order number.
   delivery zones), order rules with named failure reasons,
   delivery fee + free-delivery threshold, same-day cut-off,
   localStorage persistence, the board screen, tests.
-- **Day 2 (17 Dec 2026, this commit):** wire the route in
-  `src/App.js` + board filters and search (status, fulfilment,
-  date, customer/recipient/order number).
-- **Day 3:** edit an order while it is still new or arranging +
-  due-today / overdue flags against the delivery date.
+- **Day 2 (17 Dec 2026):** wire the route in `src/App.js` +
+  board filters and search (status, fulfilment, date,
+  customer/recipient/order number).
+- **Day 3 (18 Dec 2026, this commit):** edit an order while it
+  is still new or arranging + due-today / overdue flags against
+  the delivery date.
 - **Day 4:** demo seed orders across every status + persistence
   polish (clear-demo that never touches real orders).
 - **Day 5:** day summary stats (orders per status, takings,
@@ -45,9 +47,16 @@ when the van run is planned: an order placed after that is
 refused with a clear message instead of being promised and
 missed, while same-day pickup stays open. Cancelling is only
 possible before an order is ready, so flowers that are already
-cut are never written off by accident. At close, the takings are
-counted from the orders that actually left the shop, not from
-the ones still on the board.
+cut are never written off by accident. Customers also change
+their minds — a different arrangement, an extra vase, delivery
+instead of pickup — and while the order is still new or being
+arranged it can be edited in place, at the prices already quoted
+for anything that did not change. Orders due today and orders
+already past their day are flagged where they sit, so the
+morning glance answers what must go out and what is late before
+anyone reads a date. At close, the takings are counted from the
+orders that actually left the shop, not from the ones still on
+the board.
 
 ## 2026-12-16 — Day 1: price lists, order rules, delivery, screen
 
@@ -170,6 +179,70 @@ counted from every completed order, filtered or not.
 Next, day 3: edit an order while it is still new or arranging,
 plus due-today / overdue flags against the delivery date.
 
+## 2026-12-18 — Day 3: edit an order, due-today and overdue flags
+
+Customers change their minds before the flowers are cut: a
+different arrangement, an extra vase, delivery instead of
+pickup, a new date, a corrected card message. The editing and
+due-flag rules live in `editing.js`, pure functions over the
+orders array in the same shape as `orders.js` and `filters.js`:
+
+- `canEditOrder(order)` — an order can be edited while it is
+  new or arranging, the same window in which it can be
+  cancelled. Once it is ready the flowers are cut and arranged,
+  so the order stands as taken; a completed order is history.
+- `editOrder(orders, id, input, now)` — `input` has the same
+  shape as `createOrder`'s, and the same named reasons come
+  back for bad input, plus `order-not-found` and `cannot-edit`.
+  Three differences from placement matter. Unchanged lines keep
+  their quoted prices: the arrangement, add-on and zone
+  snapshots from when the order was placed survive an edit that
+  does not change them, so fixing a phone number never
+  re-prices the order from today's price list, while a changed
+  line is re-quoted from the current catalogue. The date rules
+  only bite on a change: an overdue order can have its phone
+  number or message fixed without moving its date, and a
+  same-day delivery booked before the 2pm cut-off can still be
+  edited after it, but moving the date into the past, onto
+  today for delivery after the cut-off, or switching today's
+  pickup to delivery after the cut-off is refused. And identity
+  survives: id, status and `createdAt` are carried over, totals
+  are recomputed from the lines, and the input list is never
+  mutated — so an edited order still passes the storage checks
+  on the next load.
+- `orderDueFlag(order, now)` — `'overdue'` when the order's
+  date has passed and it is still on the board, `'due-today'`
+  when its date is the shop's local today, otherwise `null`. A
+  ready order past its day stays flagged — flowers waiting past
+  their day are the most urgent thing in the shop — and a
+  completed order is never flagged, because it already left.
+- `dueCounts(orders, now)` — how many board orders are due
+  today and how many are overdue, for the line above the board.
+
+On the screen, new and arranging orders carry an Edit button
+that loads the order back into the same form — saving without
+touching anything is a no-op at the quoted prices — with Save
+changes and Cancel edit in place of Place order. Cancelling or
+advancing the order being edited ends the edit, so the form is
+never left pointing at an order that has moved on. Due-today
+and overdue orders are flagged on their cards, and when either
+count is non-zero a line above the board says how many are
+overdue and how many are due today. The counts cover the whole
+board, filtered or not, like the takings.
+
+Honest limits: the live quote under the form is always priced
+from today's price list, so while editing an order taken before
+a price change it can differ from the saved total, which keeps
+the quoted prices for unchanged lines — the form says so while
+an edit is open. Editing also needs the order's arrangement,
+add-ons and zone to still be on the current price lists; an
+order for a discontinued line can be cancelled but not edited.
+There is no edit history: the board shows the order as it now
+stands, not what it was.
+
+Next, day 4: demo seed orders across every status, plus
+clear-demo that never touches real orders.
+
 ## Running the tests
 
 No install and no build step — the logic is plain ESM and the
@@ -177,5 +250,5 @@ tests use Node's built-in runner:
 
 ```sh
 cd src/projects/00-SmallProject/FloristOrderBoard
-node --test orders.test.js storage.test.js filters.test.js
+node --test orders.test.js storage.test.js filters.test.js editing.test.js
 ```
