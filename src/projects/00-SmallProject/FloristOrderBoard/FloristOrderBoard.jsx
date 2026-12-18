@@ -29,6 +29,17 @@
 // board, so the morning glance answers "what must go out, and
 // what is already late?" before anyone reads a date.
 //
+// A first visit — nothing ever stored under the board's key —
+// opens on the demo orders in seedDemo.js, spread across every
+// status with one overdue and three due today, so the board can
+// be tried straight away. The seed is not written to storage
+// until something changes, so an untouched demo reloads fresh
+// with dates relative to the new day; clearing it saves an empty
+// board, and a stored board (empty or not) is never seeded over.
+// "Try demo orders" loads the demo onto an emptied board on
+// purpose, and "Clear demo orders" removes only the seeded
+// orders, never a real one.
+//
 // Orders persist in localStorage under one versioned key, so a
 // refresh mid-arrangement does not wipe the board. The load/save
 // helpers live in storage.js (same shape as BikeRepairBoard's
@@ -67,7 +78,8 @@ import {
   FILTER_FULFILMENTS,
 } from './filters.js';
 import { canEditOrder, editOrder, orderDueFlag, dueCounts } from './editing.js';
-import { loadOrders, saveOrders } from './storage.js';
+import { loadOrders, saveOrders, hasStoredOrders } from './storage.js';
+import { seedDemoOrders, clearDemoOrders, isDemoOrder } from './seedDemo.js';
 
 const REASON_MESSAGES = {
   'missing-customer': 'Add the customer name first.',
@@ -103,6 +115,20 @@ const DUE_FLAG_LABELS = {
   overdue: 'Overdue',
 };
 
+// The board as the screen opens: whatever was stored, or — only
+// when nothing has ever been stored — the demo seed. A stored
+// empty board (the demo was cleared, or every real order was
+// cancelled) opens empty, exactly as left.
+function loadInitialBoard() {
+  const storage = typeof window !== 'undefined' ? window.localStorage : null;
+  const stored = loadOrders(storage);
+  if (stored.length === 0 && !hasStoredOrders(storage)) {
+    const seeded = seedDemoOrders(stored);
+    if (seeded.added > 0) return { orders: seeded.orders, seeded: true };
+  }
+  return { orders: stored, seeded: false };
+}
+
 export default function FloristOrderBoard() {
   const [customer, setCustomer] = useState('');
   const [phone, setPhone] = useState('');
@@ -114,10 +140,14 @@ export default function FloristOrderBoard() {
   const [deliveryZoneId, setDeliveryZoneId] = useState(DELIVERY_ZONES[0].id);
   const [deliveryDate, setDeliveryDate] = useState(() => localDateString(new Date()));
   const [cardMessage, setCardMessage] = useState('');
-  const [orders, setOrders] = useState(() =>
-    loadOrders(typeof window !== 'undefined' ? window.localStorage : null),
+  const [initialBoard] = useState(loadInitialBoard);
+  const [orders, setOrders] = useState(initialBoard.orders);
+  const [message, setMessage] = useState(
+    initialBoard.seeded
+      ? 'Demo orders loaded so you can try the board — clear them with ' +
+          '"Clear demo orders" when you are done. Your own orders are never touched.'
+      : '',
   );
-  const [message, setMessage] = useState('');
   const [saveFailed, setSaveFailed] = useState(false);
   // Board filters. Deliberately not persisted — see the header.
   const [filterStatus, setFilterStatus] = useState('all');
@@ -276,6 +306,38 @@ export default function FloristOrderBoard() {
     setMessage(successText);
   }
 
+  // Demo data (seedDemo.js): loading only ever fills an empty
+  // board, and clearing removes only the seeded orders.
+  function handleLoadDemo() {
+    const result = seedDemoOrders(orders);
+    if (result.added === 0) {
+      setMessage('Demo orders load only onto an empty board.');
+      return;
+    }
+    setOrders(result.orders);
+    setMessage(
+      `Loaded ${result.added} demo orders across every status — clear them with "Clear demo orders" when you are done.`,
+    );
+  }
+
+  function handleClearDemo() {
+    const result = clearDemoOrders(orders);
+    if (result.removed === 0) {
+      setMessage('No demo orders to clear.');
+      return;
+    }
+    // Clearing the order loaded in the form ends the edit, the
+    // same as cancelling it would.
+    if (editingId !== null && !result.orders.some((order) => order.id === editingId)) {
+      clearForm();
+    }
+    setOrders(result.orders);
+    setMessage(
+      `Cleared ${result.removed} demo order${result.removed === 1 ? '' : 's'} — your other orders are untouched.`,
+    );
+  }
+
+  const hasDemoOrders = orders.some(isDemoOrder);
   const board = orderBoard(orders);
   const filterCriteria = {
     status: filterStatus,
@@ -419,6 +481,18 @@ export default function FloristOrderBoard() {
       )}
 
       <h3>Order board ({board.length} on the board)</h3>
+      <div>
+        {orders.length === 0 && (
+          <button type="button" onClick={handleLoadDemo}>
+            Try demo orders
+          </button>
+        )}
+        {hasDemoOrders && (
+          <button type="button" onClick={handleClearDemo}>
+            Clear demo orders
+          </button>
+        )}
+      </div>
       {(due.dueToday > 0 || due.overdue > 0) && (
         <p>
           {due.overdue > 0 &&
@@ -507,6 +581,7 @@ export default function FloristOrderBoard() {
               <li key={order.id}>
                 <strong>#{order.id} — {order.recipient}</strong> (from {order.customer}
                 {order.phone && <>, {order.phone}</>}) — {STATUS_LABELS[order.status]}
+                {isDemoOrder(order) && ' (demo)'}
                 {dueFlag && <> — <strong>{DUE_FLAG_LABELS[dueFlag]}</strong></>}
                 {' — '}
                 {formatPriceCents(order.total_cents)} ({orderStems(order)} stems)

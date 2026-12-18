@@ -31,6 +31,14 @@
 //   uncaught error. The component shows the order either way and
 //   warns that it is not saved; the return value is there so the
 //   warning can be shown.
+// - "Nothing stored yet" is told apart from "an empty board was
+//   stored" (hasStoredOrders). The demo seed (seedDemo.js) loads
+//   only on the first visit, when the key is absent; once
+//   anything has been saved — including the empty list left by
+//   clearing the demo — the board opens exactly as stored and
+//   the demo never comes back on its own. A corrupt entry counts
+//   as stored, so seeding never papers over it, and unreadable
+//   storage counts as stored too: unknown is not empty.
 import {
   STATUS_LABELS,
   FULFILMENTS,
@@ -132,6 +140,23 @@ export function loadOrders(storage) {
     seenIds.add(order.id);
     return true;
   });
+}
+
+// Whether anything has ever been saved under the board's key —
+// a list of orders, an empty list, or even a corrupt entry.
+// False only when the key is absent, which is the one moment the
+// demo seed may load (see seedDemo.js). No storage, or storage
+// that throws on read, returns true: if what is stored cannot be
+// seen, it must not be treated as empty and seeded over.
+export function hasStoredOrders(storage) {
+  if (!storage) return true;
+  let raw;
+  try {
+    raw = storage.getItem(STORAGE_KEY);
+  } catch {
+    return true;
+  }
+  return raw !== null && raw !== undefined;
 }
 
 export function saveOrders(storage, orders) {
