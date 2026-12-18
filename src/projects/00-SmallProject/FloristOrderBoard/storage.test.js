@@ -5,7 +5,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createOrder } from './orders.js';
-import { STORAGE_KEY, loadOrders, saveOrders } from './storage.js';
+import {
+  STORAGE_KEY,
+  loadOrders,
+  saveOrders,
+  hasStoredOrders,
+} from './storage.js';
+import { seedDemoOrders, clearDemoOrders } from './seedDemo.js';
 
 const NOW = new Date(2026, 11, 16, 10, 0, 0);
 
@@ -125,4 +131,58 @@ test('a storage that throws on read loads as an empty board', () => {
     setItem() {},
   };
   assert.deepEqual(loadOrders(blocked), []);
+});
+
+test('hasStoredOrders is false only when the key has never been written', () => {
+  // First visit: nothing stored, so the demo seed may load.
+  assert.equal(hasStoredOrders(fakeStorage()), false);
+  // A saved board counts, and so does a saved empty board — the
+  // empty list left by clearing the demo must not reseed.
+  const saved = fakeStorage();
+  assert.equal(saveOrders(saved, sampleOrders()), true);
+  assert.equal(hasStoredOrders(saved), true);
+  const emptied = fakeStorage();
+  assert.equal(saveOrders(emptied, []), true);
+  assert.equal(hasStoredOrders(emptied), true);
+  // A corrupt entry counts as stored: seeding never papers over
+  // a value that was left in place for inspection.
+  assert.equal(hasStoredOrders(fakeStorage({ [STORAGE_KEY]: '{not json' })), true);
+  // Unknown is not empty: no storage, or storage that throws on
+  // read, must not be seeded over.
+  assert.equal(hasStoredOrders(null), true);
+  const blocked = {
+    getItem() {
+      throw new Error('SecurityError');
+    },
+    setItem() {},
+  };
+  assert.equal(hasStoredOrders(blocked), true);
+});
+
+test('demo orders round-trip through storage, flag and all', () => {
+  const storage = fakeStorage();
+  const seeded = seedDemoOrders([], NOW).orders;
+  assert.equal(saveOrders(storage, seeded), true);
+  assert.deepEqual(loadOrders(storage), seeded);
+  // Clearing the demo and saving leaves a stored empty board:
+  // the next visit loads it as empty and does not reseed.
+  const cleared = clearDemoOrders(seeded).orders;
+  assert.equal(saveOrders(storage, cleared), true);
+  assert.deepEqual(loadOrders(storage), []);
+  assert.equal(hasStoredOrders(storage), true);
+});
+
+test('a non-boolean demo flag is dropped, a boolean one is kept', () => {
+  const [good] = sampleOrders();
+  const storage = fakeStorage({
+    [STORAGE_KEY]: JSON.stringify([
+      { ...good, id: 2, demo: 'yes' },
+      { ...good, id: 3, demo: true },
+      { ...good, id: 4, demo: false },
+    ]),
+  });
+  assert.deepEqual(
+    loadOrders(storage).map((order) => order.id),
+    [3, 4],
+  );
 });

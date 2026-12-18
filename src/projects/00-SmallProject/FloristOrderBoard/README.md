@@ -6,9 +6,10 @@ board shows it moving through new → arranging → ready →
 completed. Delivery is priced by zone and free over a threshold,
 and same-day delivery closes at a 2pm cut-off while same-day
 pickup stays open. At close, the takings are the completed orders
-only. Commit 3 of 5 (18 Dec 2026): an order can be edited while
-it is still new or arranging, and orders due today or overdue are
-flagged on the board. The board is routed at `/floristOrderBoard`
+only. Commit 4 of 5 (19 Dec 2026): a first visit opens on demo
+orders across every status, and clearing them never touches a
+real order or brings the demo back. The board is routed at
+`/floristOrderBoard`
 and can be filtered by status, pickup/delivery and date, and
 searched by customer, recipient or order number.
 
@@ -21,11 +22,12 @@ searched by customer, recipient or order number.
 - **Day 2 (17 Dec 2026):** wire the route in `src/App.js` +
   board filters and search (status, fulfilment, date,
   customer/recipient/order number).
-- **Day 3 (18 Dec 2026, this commit):** edit an order while it
-  is still new or arranging + due-today / overdue flags against
-  the delivery date.
-- **Day 4:** demo seed orders across every status + persistence
-  polish (clear-demo that never touches real orders).
+- **Day 3 (18 Dec 2026):** edit an order while it is still new
+  or arranging + due-today / overdue flags against the delivery
+  date.
+- **Day 4 (19 Dec 2026, this commit):** demo seed orders across
+  every status + persistence polish (clear-demo that never
+  touches real orders).
 - **Day 5:** day summary stats (orders per status, takings,
   delivery mix, top arrangement) — the case is finished.
 
@@ -54,7 +56,12 @@ arranged it can be edited in place, at the prices already quoted
 for anything that did not change. Orders due today and orders
 already past their day are flagged where they sit, so the
 morning glance answers what must go out and what is late before
-anyone reads a date. At close, the takings are counted from the
+anyone reads a date. A new shop does not open on an empty board
+either: the first visit shows demo orders in every stage —
+including one overdue and three due today — so the board can be
+tried before the first real order is taken, and clearing the
+demo leaves the shop's own orders exactly as they were. At
+close, the takings are counted from the
 orders that actually left the shop, not from the ones still on
 the board.
 
@@ -243,6 +250,65 @@ stands, not what it was.
 Next, day 4: demo seed orders across every status, plus
 clear-demo that never touches real orders.
 
+## 2026-12-19 — Day 4: demo seed and persistence polish
+
+An empty board shows nothing of what the screen can do, so a
+first visit opens on demo orders. The seed rules live in
+`seedDemo.js`, pure functions over the orders array in the same
+shape as the other cases in this repo:
+
+- `DEMO_SEED` / `seedDemoOrders(orders, now)` — eight orders
+  across every status (one completed, two ready, two arranging,
+  three new), built through `createOrder` and `advanceOrder` so
+  a demo order is only ever one the normal rules accept, with
+  real price-list lines and totals recomputed from the
+  snapshots. Seeded orders carry `demo: true` and are labelled
+  on their cards. Dates are relative to now — one ready order
+  due yesterday, three due today, the rest over the next three
+  days — and every order was placed at least the day before it
+  is due, the way flower orders usually are, so the overdue and
+  due-today deliveries seed cleanly at any hour instead of
+  tripping the past-date rule or the 2pm same-day cut-off. One
+  seed reaches the free-delivery threshold, and exactly one is
+  completed, so the takings after seeding are that order alone.
+  Seeding only ever fills an empty board: with any order
+  already there, real or demo, nothing is added and every entry
+  is skipped as `board-not-empty`, so demo orders can never land
+  on top of the shop's own, and seeding twice never duplicates.
+- `clearDemoOrders(orders)` — removes only the `demo: true`
+  orders and reports how many went; a real order is never
+  touched, including one carrying `demo: false`.
+- `isDemoOrder(order)` — the flag check the screen labels and
+  clears by.
+
+The persistence polish is about when the seed may load.
+`hasStoredOrders(storage)` in `storage.js` tells "nothing has
+ever been stored" apart from "an empty board was stored": the
+demo loads only when the storage key is absent. Once anything
+has been saved — including the empty list left by clearing the
+demo, or a corrupt entry left in place for inspection — the
+board opens exactly as stored and the demo never comes back on
+its own; unreadable storage counts as stored, because unknown
+is not empty. The seed itself is not written to storage until
+something changes, so an untouched demo reloads fresh the next
+day with dates relative to that day, while the first real
+change (placing, advancing, editing, clearing) saves the board
+as it then stands, demo orders included, and they round-trip
+through storage like any other order. An emptied board can load
+the demo again on purpose with "Try demo orders"; clearing the
+order loaded in the edit form ends the edit, the same as
+cancelling it.
+
+Honest limits: the completed demo order counts in the takings
+until the demo is cleared — it is labelled on the board while
+it is still on it, and the load message says to clear the demo
+when done, but the takings line itself does not split demo from
+real. That split belongs with the day 5 summary. The demo names
+and phone numbers are invented, like the price list.
+
+Next, day 5: day summary stats (orders per status, takings,
+delivery mix, top arrangement) — the case is finished.
+
 ## Running the tests
 
 No install and no build step — the logic is plain ESM and the
@@ -250,5 +316,5 @@ tests use Node's built-in runner:
 
 ```sh
 cd src/projects/00-SmallProject/FloristOrderBoard
-node --test orders.test.js storage.test.js filters.test.js editing.test.js
+node --test orders.test.js storage.test.js filters.test.js editing.test.js seedDemo.test.js
 ```
