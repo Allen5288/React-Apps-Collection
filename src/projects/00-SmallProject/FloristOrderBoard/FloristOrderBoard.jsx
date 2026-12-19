@@ -40,6 +40,14 @@
 // purpose, and "Clear demo orders" removes only the seeded
 // orders, never a real one.
 //
+// Under the board, the day summary (summary.js) derives the close
+// of day glance from the same orders list: orders per status,
+// due-today and overdue counts, takings from completed orders
+// split into real and demo, the pickup/delivery mix with its
+// zones and free deliveries, and the top arrangement by units.
+// It is filtered by nothing — like the takings before it, it
+// always covers every order the board holds.
+//
 // Orders persist in localStorage under one versioned key, so a
 // refresh mid-arrangement does not wipe the board. The load/save
 // helpers live in storage.js (same shape as BikeRepairBoard's
@@ -63,7 +71,6 @@ import {
   advanceOrder,
   cancelOrder,
   orderBoard,
-  completedRevenueCents,
   deliveryFeeCents,
   localDateString,
   formatPriceCents,
@@ -80,6 +87,7 @@ import {
 import { canEditOrder, editOrder, orderDueFlag, dueCounts } from './editing.js';
 import { loadOrders, saveOrders, hasStoredOrders } from './storage.js';
 import { seedDemoOrders, clearDemoOrders, isDemoOrder } from './seedDemo.js';
+import { daySummary } from './summary.js';
 
 const REASON_MESSAGES = {
   'missing-customer': 'Add the customer name first.',
@@ -347,9 +355,11 @@ export default function FloristOrderBoard() {
   };
   const visibleBoard = filterOrders(board, filterCriteria);
   const filtering = hasActiveFilter(filterCriteria);
-  const takings = completedRevenueCents(orders);
   const now = new Date();
   const due = dueCounts(orders, now);
+  // The day summary covers every order held, filtered or not —
+  // the filters narrow the board, never the day's numbers.
+  const summary = daySummary(orders, now);
 
   return (
     <div>
@@ -631,10 +641,54 @@ export default function FloristOrderBoard() {
         </ul>
       )}
 
-      <p>
-        Takings from completed orders: {formatPriceCents(takings)} (
-        {orders.filter((order) => order.status === 'completed').length} completed)
-      </p>
+      <h3>Day summary</h3>
+      {summary.totalOrders === 0 ? (
+        <p>No orders yet — the summary fills in as orders are taken.</p>
+      ) : (
+        <ul>
+          <li>
+            Orders: {summary.byStatus.new} new, {summary.byStatus.arranging}{' '}
+            arranging, {summary.byStatus.ready} ready,{' '}
+            {summary.byStatus.completed} completed ({summary.totalOrders} in
+            all, {summary.onBoard} still on the board)
+          </li>
+          <li>
+            Due today: {summary.dueToday}; overdue: {summary.overdue}
+          </li>
+          <li>
+            Takings from completed orders:{' '}
+            {formatPriceCents(summary.takingsCents)} ({summary.completedCount}{' '}
+            completed
+            {summary.completedCount > 0 &&
+              `, averaging ${formatPriceCents(summary.averageCompletedCents)}`}
+            )
+            {summary.takingsDemoCents > 0 &&
+              ` — of which ${formatPriceCents(summary.takingsRealCents)} real ` +
+                `and ${formatPriceCents(summary.takingsDemoCents)} demo`}
+          </li>
+          <li>
+            Delivery mix: {summary.fulfilment.pickup} pickup,{' '}
+            {summary.fulfilment.delivery} delivery
+            {summary.deliveryZones.length > 0 &&
+              ` (${summary.deliveryZones
+                .map((zone) => `${zone.name}: ${zone.orders}`)
+                .join(', ')})`}
+            {summary.fulfilment.delivery > 0 &&
+              ` — ${summary.freeDeliveryOrders} free ` +
+                `${summary.freeDeliveryOrders === 1 ? 'delivery' : 'deliveries'}, ` +
+                `${formatPriceCents(summary.deliveryFeesCents)} in delivery fees`}
+          </li>
+          <li>
+            Top arrangement:{' '}
+            {summary.topArrangement
+              ? `${summary.topArrangement.name} — ${summary.topArrangement.units} ` +
+                `${summary.topArrangement.units === 1 ? 'unit' : 'units'} across ` +
+                `${summary.topArrangement.orders} ` +
+                `${summary.topArrangement.orders === 1 ? 'order' : 'orders'}`
+              : 'none yet'}
+          </li>
+        </ul>
+      )}
     </div>
   );
 }

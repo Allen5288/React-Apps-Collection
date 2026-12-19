@@ -5,10 +5,13 @@ arrangement and add-on price lists, it joins the board, and the
 board shows it moving through new → arranging → ready →
 completed. Delivery is priced by zone and free over a threshold,
 and same-day delivery closes at a 2pm cut-off while same-day
-pickup stays open. At close, the takings are the completed orders
-only. Commit 4 of 5 (19 Dec 2026): a first visit opens on demo
-orders across every status, and clearing them never touches a
-real order or brings the demo back. The board is routed at
+pickup stays open. At close, the day summary counts the orders in
+each stage, the takings from the completed orders only (split
+real from demo), the pickup/delivery mix and the top arrangement.
+Commit 5 of 5 (20 Dec 2026) — the case is finished: the day
+summary closes the board out, and a first visit still opens on
+demo orders across every status that clearing never confuses with
+a real order. The board is routed at
 `/floristOrderBoard`
 and can be filtered by status, pickup/delivery and date, and
 searched by customer, recipient or order number.
@@ -25,11 +28,12 @@ searched by customer, recipient or order number.
 - **Day 3 (18 Dec 2026):** edit an order while it is still new
   or arranging + due-today / overdue flags against the delivery
   date.
-- **Day 4 (19 Dec 2026, this commit):** demo seed orders across
-  every status + persistence polish (clear-demo that never
-  touches real orders).
-- **Day 5:** day summary stats (orders per status, takings,
-  delivery mix, top arrangement) — the case is finished.
+- **Day 4 (19 Dec 2026):** demo seed orders across every status
+  + persistence polish (clear-demo that never touches real
+  orders).
+- **Day 5 (20 Dec 2026, this commit):** day summary stats
+  (orders per status, takings, delivery mix, top arrangement) —
+  the case is finished.
 
 ## What it does for the business
 
@@ -61,9 +65,14 @@ either: the first visit shows demo orders in every stage —
 including one overdue and three due today — so the board can be
 tried before the first real order is taken, and clearing the
 demo leaves the shop's own orders exactly as they were. At
-close, the takings are counted from the
-orders that actually left the shop, not from the ones still on
-the board.
+close, the day summary answers the end-of-day questions from the
+same orders list the board shows: how many orders sit in each
+stage, what is due today or already late, the takings counted
+from the orders that actually left the shop (with any demo money
+shown separately, so a trial board never inflates the day), how
+the work split between pickup and delivery and which zones the
+van covered, and which arrangement sold most — the numbers for
+tomorrow's flower order, not just today's board.
 
 ## 2026-12-16 — Day 1: price lists, order rules, delivery, screen
 
@@ -306,8 +315,67 @@ when done, but the takings line itself does not split demo from
 real. That split belongs with the day 5 summary. The demo names
 and phone numbers are invented, like the price list.
 
-Next, day 5: day summary stats (orders per status, takings,
-delivery mix, top arrangement) — the case is finished.
+## 2026-12-20 — Day 5: day summary, case finished
+
+The board now closes the day out. The summary rules live in
+`summary.js`, pure functions over the orders array in the same
+shape as the other modules in this case:
+
+- `daySummary(orders, now)` — one derived snapshot of every
+  order the board holds: `byStatus` counts (new, arranging,
+  ready, completed) with `totalOrders` and `onBoard`, the
+  due-today and overdue counts from `editing.js`, and the local
+  `date` they were counted against. `now` is injectable so the
+  counts can be tested against a pinned clock.
+- Takings: `takingsCents` from completed orders only, delivery
+  fees included, recomputed from each order's lines rather than
+  read from a stored total — and split into `takingsRealCents`
+  and `takingsDemoCents`, closing the day 4 gap: a seeded board
+  shows its completed demo order as demo money, never as the
+  shop's. `averageCompletedCents` is the takings per completed
+  order, rounded to the nearest cent (0 when none completed).
+- Delivery mix: `fulfilment` counts (pickup vs delivery over all
+  orders held), `deliveryZones` busiest first with the zone name
+  breaking ties, `freeDeliveryOrders` (delivery orders whose
+  recomputed fee came to zero at the $120 threshold) and
+  `deliveryFeesCents`, the fees charged across delivery orders.
+- `topArrangement` — the arrangement with the most units ordered
+  across every order held, because units are the bench work and
+  the stock; ties go to the arrangement on more orders, then to
+  the name that sorts first, so the answer never depends on list
+  order. It reads the snapshot name and id from the order lines,
+  so a discontinued arrangement can still top the summary of the
+  orders held. `null` when there are no orders.
+
+On the screen, a "Day summary" section under the board replaces
+the old takings line: orders per stage, due today and overdue,
+takings with the completed count, the average, and the real/demo
+split whenever demo money is in it, the delivery mix with its
+zones, free deliveries and fees, and the top arrangement. Like
+the takings before it, the summary covers every order held,
+filtered or not — the filters narrow the board, never the day's
+numbers — and an empty board says the summary fills in as orders
+are taken instead of showing a row of zeros.
+
+Honest limits: orders carry no completion timestamp and
+completed orders are never archived away, so the summary covers
+every order the board currently holds — the takings are all
+completed orders still held, not strictly one calendar day's
+sales, and the status, mix and top-arrangement counts likewise
+include orders due on other days. A true per-day report would
+need a completed-at stamp and an archive step, which this case
+deliberately does not add. There is still no payment, stock or
+multi-device sync: one browser's localStorage is the shop's
+whole system, and the price list, zones and demo names are
+invented.
+
+The case is finished: an order is taken from the price lists
+with named refusal reasons, quoted from the same rules it is
+charged by, routed and searchable on the board, editable while
+the flowers are uncut, flagged when due or late, seeded with a
+demo that never touches real orders, persisted across refreshes,
+and summarised at close — end to end for the shop it was built
+for.
 
 ## Running the tests
 
@@ -316,5 +384,5 @@ tests use Node's built-in runner:
 
 ```sh
 cd src/projects/00-SmallProject/FloristOrderBoard
-node --test orders.test.js storage.test.js filters.test.js editing.test.js seedDemo.test.js
+node --test orders.test.js storage.test.js filters.test.js editing.test.js seedDemo.test.js summary.test.js
 ```
