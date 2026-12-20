@@ -1,0 +1,221 @@
+// BakeryPreorderBoard.jsx — the preorder board screen for the
+// bakery case.
+//
+// The counter takes a preorder (customer, items from the menu,
+// pickup date and time slot), the order joins the board, and the
+// board shows it moving through new -> baking -> ready ->
+// collected, grouped by stage with the earliest pickup first.
+// The component holds no order rules itself — it calls menu.js /
+// orders.js for everything, including the live total under the
+// form and the places left in each slot, so the rules stay
+// testable without rendering anything (see orders.test.js).
+//
+// Prices are GST-inclusive AUD: the total shown is the total
+// paid, with the GST component inside it stated for the receipt.
+//
+// Day 1 scope, stated plainly: orders live in component state
+// only, so a refresh clears the board, and the screen is not yet
+// wired into src/App.js. Routing and localStorage persistence
+// are day 2 (see README) — this commit lands the menu, the
+// rules, the tests and the screen they drive.
+import { useState } from 'react';
+import { MENU_ITEMS, PICKUP_SLOTS, getPickupSlot } from './menu.js';
+import {
+  createPreorder,
+  advanceOrder,
+  canAdvance,
+  boardGroups,
+  slotUsage,
+  orderTotalCents,
+  gstIncludedCents,
+  formatPriceCents,
+  localDateString,
+  STATUS_LABELS,
+} from './orders.js';
+
+const REASON_MESSAGES = {
+  missing_customer: 'Add the customer name first.',
+  invalid_date: 'Pick a valid pickup date.',
+  date_in_past: 'That date has already passed — pick today or later.',
+  unknown_slot: 'Pick a pickup time slot.',
+  slot_started:
+    'That pickup slot has already started today — pick a later slot, or tomorrow.',
+  empty_items: 'Add at least one item from the menu.',
+  unknown_item: 'One of those items is not on the menu.',
+  invalid_quantity: 'Quantities must be whole numbers.',
+  slot_full:
+    'That pickup slot is full for the day — offer the next slot with room.',
+  already_collected: 'That order has already been collected.',
+};
+
+const NEXT_STEP = {
+  new: 'Start baking',
+  baking: 'Mark ready',
+  ready: 'Mark collected',
+};
+
+export default function BakeryPreorderBoard() {
+  const [customer, setCustomer] = useState('');
+  const [date, setDate] = useState(() => localDateString(new Date()));
+  const [slotId, setSlotId] = useState(PICKUP_SLOTS[1].id);
+  const [quantities, setQuantities] = useState({});
+  const [orders, setOrders] = useState([]);
+  const [message, setMessage] = useState('');
+
+  const lines = MENU_ITEMS.map((item) => ({
+    itemId: item.id,
+    quantity: quantities[item.id] ?? 0,
+  })).filter((line) => line.quantity > 0);
+
+  // Live quote from the same menu prices createPreorder snapshots.
+  const quoteCents = lines.reduce((sum, line) => {
+    const item = MENU_ITEMS.find((entry) => entry.id === line.itemId);
+    return sum + item.priceCents * line.quantity;
+  }, 0);
+
+  function setQuantity(itemId, value) {
+    const quantity = Math.max(0, Math.floor(Number(value) || 0));
+    setQuantities((current) => ({ ...current, [itemId]: quantity }));
+  }
+
+  function handleSubmit(event) {
+    event.preventDefault();
+    const result = createPreorder(
+      { customer, date, slotId, lines, id: `order-${Date.now()}` },
+      orders,
+    );
+    if (!result.ok) {
+      setMessage(REASON_MESSAGES[result.reason] ?? 'That order was refused.');
+      return;
+    }
+    setOrders((current) => [...current, result.order]);
+    setCustomer('');
+    setQuantities({});
+    const slot = getPickupSlot(result.order.slotId);
+    setMessage(
+      `Preorder taken for ${result.order.customer}: ` +
+        `${formatPriceCents(orderTotalCents(result.order))} ` +
+        `(incl. GST), pickup ${result.order.date} ${slot.label}.`,
+    );
+  }
+
+  function handleAdvance(order) {
+    const result = advanceOrder(order);
+    if (!result.ok) {
+      setMessage(REASON_MESSAGES[result.reason] ?? 'That order cannot move on.');
+      return;
+    }
+    setOrders((current) =>
+      current.map((entry) => (entry.id === order.id ? result.order : entry)),
+    );
+    setMessage(
+      `${result.order.customer} is now ${STATUS_LABELS[result.order.status].toLowerCase()}.`,
+    );
+  }
+
+  return (
+    <section>
+      <h2>Bakery Preorder Board</h2>
+      <p>
+        Take a preorder for pickup, then move it along the board as it is
+        baked, readied and collected. Prices include GST. Each pickup slot
+        takes a fixed number of preorders a day — when it is full, offer
+        the next slot with room.
+      </p>
+
+      <form onSubmit={handleSubmit}>
+        <label>
+          Customer
+          <input
+            value={customer}
+            onChange={(event) => setCustomer(event.target.value)}
+            placeholder="Name for pickup"
+          />
+        </label>
+        <label>
+          Pickup date
+          <input
+            type="date"
+            value={date}
+            onChange={(event) => setDate(event.target.value)}
+          />
+        </label>
+        <label>
+          Pickup slot
+          <select
+            value={slotId}
+            onChange={(event) => setSlotId(event.target.value)}
+          >
+            {PICKUP_SLOTS.map((slot) => {
+              const usage = slotUsage(orders, date, slot.id);
+              return (
+                <option key={slot.id} value={slot.id}>
+                  {slot.label} — {usage.remaining} of {slot.capacity} places
+                  left
+                </option>
+              );
+            })}
+          </select>
+        </label>
+
+        <fieldset>
+          <legend>Menu (GST-inclusive)</legend>
+          {MENU_ITEMS.map((item) => (
+            <label key={item.id}>
+              {item.name} — {formatPriceCents(item.priceCents)}
+              <input
+                type="number"
+                min="0"
+                step="1"
+                value={quantities[item.id] ?? 0}
+                onChange={(event) => setQuantity(item.id, event.target.value)}
+              />
+            </label>
+          ))}
+        </fieldset>
+
+        <p>
+          Total {formatPriceCents(quoteCents)} incl. GST (GST component{' '}
+          {formatPriceCents(gstIncludedCents(quoteCents))})
+        </p>
+        <button type="submit">Take preorder</button>
+      </form>
+
+      {message ? <p role="status">{message}</p> : null}
+
+      {boardGroups(orders).map((group) => (
+        <section key={group.status}>
+          <h3>
+            {group.label} ({group.orders.length})
+          </h3>
+          {group.orders.length === 0 ? (
+            <p>No orders here yet.</p>
+          ) : (
+            <ul>
+              {group.orders.map((order) => (
+                <li key={order.id}>
+                  <strong>{order.customer}</strong> — pickup {order.date}{' '}
+                  {getPickupSlot(order.slotId)?.label}
+                  <ul>
+                    {order.lines.map((line) => (
+                      <li key={line.itemId}>
+                        {line.quantity} × {line.name} (
+                        {formatPriceCents(line.priceCents)} each)
+                      </li>
+                    ))}
+                  </ul>
+                  Total {formatPriceCents(orderTotalCents(order))} incl. GST
+                  {canAdvance(order) ? (
+                    <button type="button" onClick={() => handleAdvance(order)}>
+                      {NEXT_STEP[order.status]}
+                    </button>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      ))}
+    </section>
+  );
+}
