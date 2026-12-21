@@ -9,21 +9,20 @@ more than the ovens and the counter can honestly do. Prices are
 GST-inclusive AUD — the total shown is the total paid, with the
 GST component inside it stated for the receipt.
 
-Commit 1 of 5 (21 Dec 2026): the menu and pickup slots, the
-preorder rules with named failure reasons, slot capacity, the
-status flow, the board screen, and tests. The screen is **not
-yet wired into `src/App.js`** and orders live in component state
-only — routing and persistence are day 2, below.
+Commit 2 of 5 (22 Dec 2026): the route is wired in
+`src/App.js` (`/bakeryPreorderBoard`) and orders persist in
+localStorage, so a refresh mid-morning does not wipe the board.
 
 ## The five-day plan
 
-- **Day 1 (21 Dec 2026, this commit):** menu (GST-inclusive
+- **Day 1 (21 Dec 2026):** menu (GST-inclusive
   prices) and pickup slots with daily capacity, preorder rules
   with named failure reasons, totals + GST component, status
   flow new → baking → ready → collected, the board screen
   grouped by stage, tests.
-- **Day 2:** wire the route in `src/App.js` + localStorage
-  persistence, so a refresh mid-morning does not wipe the board.
+- **Day 2 (22 Dec 2026, this commit):** wire the route in
+  `src/App.js` + localStorage persistence, so a refresh
+  mid-morning does not wipe the board.
 - **Day 3:** edit or cancel a preorder while it is still new
   (a baking order cannot be changed — it is already in the
   oven) + due-slot flags for orders whose pickup window is
@@ -92,15 +91,13 @@ The screen (`BakeryPreorderBoard.jsx`) holds no rules itself: a
 form (customer, date, slot with places-left shown in the
 picker, a quantity per menu item, a live GST-inclusive quote),
 then the board grouped by stage with a next-step button per
-order. State is component-only for now and the route is not
-wired yet — both are day 2, so this commit can be reviewed as
-menu + rules + tests + screen without touching `src/App.js`.
+order. On day 1 state was component-only and the route was not
+wired yet, so that commit could be reviewed as menu + rules +
+tests + screen without touching `src/App.js`; day 2 below adds
+both.
 
 ### Honest limits (day 1)
 
-- No persistence and no route yet: a refresh clears the board,
-  and the screen is reachable only by importing the component.
-  Both land on day 2.
 - Capacity counts preorders, not units: one order for twenty
   croissants takes one slot place. A per-item bake limit is a
   possible later refinement, not claimed here.
@@ -108,16 +105,57 @@ menu + rules + tests + screen without touching `src/App.js`.
   (day 3), and no check that a date is a trading day — a Sunday
   preorder is accepted if the slot has room.
 
+## 2026-12-22 — Day 2: route + localStorage persistence
+
+The board is now reachable at `/bakeryPreorderBoard` (one import
+and one route in `src/App.js`, the same pattern as the other
+boards), and orders survive a refresh. `storage.js` keeps them
+in localStorage under one versioned key
+(`bakery-preorder-board-v1`) and takes the storage object as an
+argument, so the rules are tested with `node --test` and no DOM:
+
+- Corrupt JSON loads as an empty board, never a crash — and
+  loading never writes, so the broken entry stays put to
+  inspect instead of being silently overwritten. The screen
+  also skips its first save for the same reason.
+- Only well-formed orders load: a known pickup slot, a status
+  in the flow, and snapshot lines with integer-cent prices and
+  whole-number quantities. Malformed entries and duplicate ids
+  are dropped (first copy kept), so a hand-edited entry cannot
+  break the board or the slot counts. An order the day-1 rules
+  created always passes.
+- A failed save (storage full, or blocked in private mode)
+  returns false instead of throwing: the order stays on screen
+  with a warning that a refresh will lose the latest changes.
+- `hasStoredOrders` tells "nothing stored yet" apart from "an
+  empty board was stored", so the day-4 demo seed can load on
+  a first visit only — a corrupt entry counts as stored, so
+  seeding never papers over it. No seed yet; that is day 4.
+
+### Honest limits (day 2)
+
+- localStorage is per browser, per device: the board does not
+  sync between the counter tablet and the office computer, and
+  clearing site data clears the board. That is the honest
+  scope of a front-end-only case.
+- Same day-1 limits otherwise: capacity counts preorders not
+  units, no payment/notification/edit yet, no trading-day
+  check.
+
 ## How to run the tests
 
 From this folder:
 
 ```sh
-node --test orders.test.js
+node --test orders.test.js storage.test.js
 ```
 
-The tests cover the menu/slot shape, order creation with
-snapshotted lines and merged duplicates, GST-inclusive totals
-and the GST component, every named refusal, the started-slot
-rule, per-date slot capacity (including collected orders still
-counting), one-step status transitions, and board grouping.
+`orders.test.js` covers the menu/slot shape, order creation
+with snapshotted lines and merged duplicates, GST-inclusive
+totals and the GST component, every named refusal, the
+started-slot rule, per-date slot capacity (including collected
+orders still counting), one-step status transitions, and board
+grouping. `storage.test.js` covers the save/load round trip,
+first visit vs saved-empty, corrupt and non-array data,
+malformed-order and duplicate-id dropping, and unreadable or
+missing storage.
