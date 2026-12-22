@@ -172,3 +172,106 @@ export function boardGroups(orders) {
       ),
   }));
 }
+
+// --- Day 3: edit / cancel while new, and due-slot flags ---
+
+// Only a new preorder can be changed or cancelled. Once baking
+// starts the items are in the oven: changing the order would
+// promise something the bake no longer matches, and cancelling
+// would waste food already made. Ready/collected are likewise
+// settled. The screen hides the buttons, but the rule lives
+// here so it holds however the function is called.
+export function canEdit(order) {
+  return order?.status === 'new';
+}
+
+export function canCancel(order) {
+  return order?.status === 'new';
+}
+
+// Edit a still-new preorder: same validation as creating one
+// (customer, date, slot, items, capacity), with two honest
+// differences. First, the order does not count against its own
+// slot capacity — keeping the same full slot while changing a
+// quantity is not a new promise. Second, keeping the same date
+// and slot is allowed even after that slot has started today
+// (the customer rang to add a loaf to a window already held);
+// moving to a different date or slot must pass the full
+// not-in-the-past / not-started / has-room checks. Lines are
+// re-snapshotted from the current menu, so an edit re-quotes at
+// today's prices; the id and new status are preserved and the
+// input order is never mutated.
+export function editPreorder(order, input, existingOrders = [], now = new Date()) {
+  if (!canEdit(order)) return { ok: false, reason: 'not_editable' };
+  const others = existingOrders.filter((entry) => entry.id !== order.id);
+  const sameWindow =
+    input?.date === order.date && input?.slotId === order.slotId;
+  // Midnight at the start of the held pickup day: not in the
+  // past relative to itself, and before every slot starts.
+  const effectiveNow = sameWindow
+    ? new Date(`${order.date}T00:00:00`)
+    : now;
+  const result = createPreorder(
+    { ...input, id: order.id },
+    others,
+    effectiveNow,
+  );
+  if (!result.ok) return result;
+  return { ok: true, order: { ...result.order, status: 'new' } };
+}
+
+// Cancel a still-new preorder, returning the remaining orders.
+// Removing it frees its slot place for someone else — unlike a
+// collected order, a cancelled one never used the oven, so the
+// promise can honestly be re-offered. Unknown ids and orders
+// past new are refused by name; input is never mutated.
+export function cancelPreorder(orders, orderId) {
+  const order = orders.find((entry) => entry.id === orderId);
+  if (!order) return { ok: false, reason: 'order_not_found' };
+  if (!canCancel(order)) return { ok: false, reason: 'not_cancellable' };
+  return {
+    ok: true,
+    cancelled: order,
+    orders: orders.filter((entry) => entry.id !== orderId),
+  };
+}
+
+// Due-slot flag for one order, so the counter can see at a
+// glance what needs attention now:
+// - 'overdue': pickup date has passed, or today's window has
+//   ended, and the order is still not collected.
+// - 'due_now': today's window is open right now.
+// - 'due_today': pickup is later today.
+// - null: pickup is in the future, or already collected.
+// Slots are one-hour windows, so a window ends 60 minutes after
+// it starts. `now` is injectable for tests. An unknown slot on
+// a today/past order still flags by date rather than vanishing.
+export function pickupFlag(order, now = new Date()) {
+  if (!order || order.status === 'collected') return null;
+  const today = localDateString(now);
+  if (order.date < today) return 'overdue';
+  if (order.date > today) return null;
+  const slot = getPickupSlot(order.slotId);
+  if (!slot) return 'due_today';
+  const minutes = now.getHours() * 60 + now.getMinutes();
+  if (minutes >= slot.startMinutes + 60) return 'overdue';
+  if (minutes >= slot.startMinutes) return 'due_now';
+  return 'due_today';
+}
+
+export const PICKUP_FLAG_LABELS = {
+  overdue: 'Overdue — pickup window passed, not collected',
+  due_now: 'Due now — pickup window open',
+  due_today: 'Due today',
+};
+
+// Counts for the board banner: how many uncollected orders are
+// overdue, due in the open window, or still due later today.
+export function pickupFlagCounts(orders, now = new Date()) {
+  const counts = { overdue: 0, due_now: 0, due_today: 0 };
+  for (const order of orders) {
+    const flag = pickupFlag(order, now);
+    if (flag) counts[flag] += 1;
+  }
+  return counts;
+}

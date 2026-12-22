@@ -16,6 +16,12 @@ import {
   formatPriceCents,
   localDateString,
   STATUS_FLOW,
+  canEdit,
+  canCancel,
+  editPreorder,
+  cancelPreorder,
+  pickupFlag,
+  pickupFlagCounts,
 } from './orders.js';
 
 // Fixed "now": Monday 21 Dec 2026, 6:30am local — before the
@@ -235,4 +241,169 @@ test('board groups by status, earliest pickup first, input untouched', () => {
 test('localDateString uses the local calendar day', () => {
   assert.equal(localDateString(new Date(2026, 11, 21, 23, 59)), TODAY);
   assert.equal(localDateString(new Date(2027, 0, 1, 0, 1)), '2027-01-01');
+});
+
+// --- Day 3: edit / cancel while new, due-slot flags ---
+
+test('only a new order can be edited or cancelled', () => {
+  for (const status of STATUS_FLOW) {
+    assert.equal(canEdit({ status }), status === 'new');
+    assert.equal(canCancel({ status }), status === 'new');
+  }
+  const baking = { ...createPreorder(validInput(), [], NOW).order, status: 'baking' };
+  assert.deepEqual(editPreorder(baking, validInput(), [baking], NOW), {
+    ok: false,
+    reason: 'not_editable',
+  });
+  assert.equal(cancelPreorder([baking], baking.id).reason, 'not_cancellable');
+});
+
+test('editing a new order re-quotes lines and keeps id and status', () => {
+  const order = createPreorder(validInput({ id: 'o1' }), [], NOW).order;
+  const result = editPreorder(
+    order,
+    validInput({
+      customer: 'Priya S',
+      lines: [{ itemId: 'croissant', quantity: 2 }],
+    }),
+    [order],
+    NOW,
+  );
+  assert.equal(result.ok, true);
+  assert.equal(result.order.id, 'o1');
+  assert.equal(result.order.status, 'new');
+  assert.equal(result.order.customer, 'Priya S');
+  assert.equal(orderTotalCents(result.order), 1100);
+  assert.equal(order.customer, 'Priya'); // input untouched
+});
+
+test('an edit does not count against its own slot capacity', () => {
+  const slot = getPickupSlot('slot-1400'); // capacity 8
+  const mine = createPreorder(
+    validInput({ id: 'mine', slotId: 'slot-1400' }),
+    [],
+    NOW,
+  ).order;
+  const others = Array.from({ length: slot.capacity - 1 }, (_, i) => ({
+    id: `o${i}`,
+    customer: `Customer ${i}`,
+    date: TODAY,
+    slotId: 'slot-1400',
+    lines: [],
+    status: 'new',
+  }));
+  const board = [mine, ...others]; // slot now full, including mine
+  const keep = editPreorder(
+    mine,
+    validInput({ slotId: 'slot-1400', lines: [{ itemId: 'lamington', quantity: 1 }] }),
+    board,
+    NOW,
+  );
+  assert.equal(keep.ok, true);
+  // Moving a different order into that full slot is still refused.
+  const outsider = createPreorder(validInput({ id: 'out' }), [], NOW).order;
+  assert.equal(
+    editPreorder(outsider, validInput({ slotId: 'slot-1400' }), board, NOW).reason,
+    'slot_full',
+  );
+});
+
+test('keeping a started slot is allowed; moving into one is not', () => {
+  const order = createPreorder(validInput({ id: 'o1' }), [], NOW).order;
+  const started = new Date(2026, 11, 21, 8, 15); // slot-0800 under way
+  const keep = editPreorder(
+    order,
+    validInput({ lines: [{ itemId: 'croissant', quantity: 1 }] }),
+    [order],
+    started,
+  );
+  assert.equal(keep.ok, true);
+  const later = createPreorder(
+    validInput({ id: 'o2', slotId: 'slot-1000' }),
+    [],
+    NOW,
+  ).order;
+  assert.equal(
+    editPreorder(later, validInput({ slotId: 'slot-0800' }), [later], started)
+      .reason,
+    'slot_started',
+  );
+});
+
+test('edits still refuse empty items and missing customer', () => {
+  const order = createPreorder(validInput({ id: 'o1' }), [], NOW).order;
+  assert.equal(
+    editPreorder(order, validInput({ lines: [] }), [order], NOW).reason,
+    'empty_items',
+  );
+  assert.equal(
+    editPreorder(order, validInput({ customer: ' ' }), [order], NOW).reason,
+    'missing_customer',
+  );
+});
+
+test('cancelling a new order frees its slot place', () => {
+  const slot = getPickupSlot('slot-1400');
+  const board = Array.from({ length: slot.capacity }, (_, i) => ({
+    id: `o${i}`,
+    customer: `Customer ${i}`,
+    date: TODAY,
+    slotId: 'slot-1400',
+    lines: [{ itemId: 'croissant', name: 'Butter Croissant', priceCents: 550, quantity: 1 }],
+    status: 'new',
+  }));
+  assert.equal(isSlotFull(board, TODAY, 'slot-1400'), true);
+  const result = cancelPreorder(board, 'o3');
+  assert.equal(result.ok, true);
+  assert.equal(result.cancelled.id, 'o3');
+  assert.equal(result.orders.length, slot.capacity - 1);
+  assert.equal(isSlotFull(result.orders, TODAY, 'slot-1400'), false);
+  assert.equal(board.length, slot.capacity); // input untouched
+  assert.equal(cancelPreorder(board, 'nope').reason, 'order_not_found');
+});
+
+test('pickup flags: overdue, due now, due today, future, collected', () => {
+  const at = (h, m = 0) => new Date(2026, 11, 21, h, m);
+  const mk = (date, slotId, status = 'ready') => ({
+    id: `${date}-${slotId}-${status}`,
+    customer: 'Sam',
+    date,
+    slotId,
+    lines: [],
+    status,
+  });
+  assert.equal(pickupFlag(mk('2026-12-20', 'slot-0800'), at(6)), 'overdue');
+  assert.equal(pickupFlag(mk(TODAY, 'slot-0800'), at(9)), 'overdue'); // window ended
+  assert.equal(pickupFlag(mk(TODAY, 'slot-0800'), at(8, 30)), 'due_now');
+  assert.equal(pickupFlag(mk(TODAY, 'slot-0800'), at(8)), 'due_now'); // opens on the hour
+  assert.equal(pickupFlag(mk(TODAY, 'slot-1000'), at(8, 30)), 'due_today');
+  assert.equal(pickupFlag(mk('2026-12-22', 'slot-0800'), at(8, 30)), null);
+  assert.equal(
+    pickupFlag(mk('2026-12-20', 'slot-0800', 'collected'), at(8, 30)),
+    null,
+  );
+});
+
+test('pickup flag counts summarise the board for the banner', () => {
+  const now = new Date(2026, 11, 21, 8, 30);
+  const mk = (date, slotId, status = 'new') => ({
+    id: `${date}-${slotId}-${status}`,
+    customer: 'Sam',
+    date,
+    slotId,
+    lines: [],
+    status,
+  });
+  const counts = pickupFlagCounts(
+    [
+      mk('2026-12-20', 'slot-0800'),
+      mk(TODAY, 'slot-0800', 'ready'),
+      mk(TODAY, 'slot-1000'),
+      mk(TODAY, 'slot-1100'),
+      mk('2026-12-22', 'slot-0800'),
+      mk(TODAY, 'slot-0700', 'collected'),
+    ],
+    now,
+  );
+  assert.deepEqual(counts, { overdue: 1, due_now: 1, due_today: 2 });
 });

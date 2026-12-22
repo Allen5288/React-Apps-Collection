@@ -18,10 +18,23 @@
 // refresh mid-morning does not wipe the board. A failed save
 // (storage full or blocked) keeps the order on screen and warns
 // that it is not saved, instead of losing it silently.
+//
+// Day 3: a still-new preorder can be edited (loaded back into
+// the form) or cancelled, which frees its slot place; once
+// baking starts both are refused by orders.js. Orders due
+// today, due in the open window, or overdue uncollected are
+// flagged on the card and counted in a banner.
 import { useEffect, useRef, useState } from 'react';
 import { MENU_ITEMS, PICKUP_SLOTS, getPickupSlot } from './menu.js';
 import {
   createPreorder,
+  editPreorder,
+  cancelPreorder,
+  canEdit,
+  canCancel,
+  pickupFlag,
+  pickupFlagCounts,
+  PICKUP_FLAG_LABELS,
   advanceOrder,
   canAdvance,
   boardGroups,
@@ -47,6 +60,11 @@ const REASON_MESSAGES = {
   slot_full:
     'That pickup slot is full for the day — offer the next slot with room.',
   already_collected: 'That order has already been collected.',
+  not_editable:
+    'That order is already baking or beyond — it can no longer be changed.',
+  not_cancellable:
+    'That order is already baking or beyond — it can no longer be cancelled.',
+  order_not_found: 'That order is no longer on the board.',
 };
 
 const NEXT_STEP = {
@@ -64,6 +82,7 @@ export default function BakeryPreorderBoard() {
     loadOrders(window.localStorage),
   );
   const [message, setMessage] = useState('');
+  const [editingId, setEditingId] = useState(null);
   const [saveFailed, setSaveFailed] = useState(false);
   // Skip the first save: the board just loaded from storage, and
   // writing it straight back would overwrite a corrupt entry
@@ -93,24 +112,67 @@ export default function BakeryPreorderBoard() {
     setQuantities((current) => ({ ...current, [itemId]: quantity }));
   }
 
+  function resetForm() {
+    setCustomer('');
+    setQuantities({});
+    setEditingId(null);
+  }
+
   function handleSubmit(event) {
     event.preventDefault();
-    const result = createPreorder(
-      { customer, date, slotId, lines, id: `order-${Date.now()}` },
-      orders,
-    );
+    const editing = orders.find((entry) => entry.id === editingId);
+    const result = editing
+      ? editPreorder(editing, { customer, date, slotId, lines }, orders)
+      : createPreorder(
+          { customer, date, slotId, lines, id: `order-${Date.now()}` },
+          orders,
+        );
     if (!result.ok) {
       setMessage(REASON_MESSAGES[result.reason] ?? 'That order was refused.');
       return;
     }
-    setOrders((current) => [...current, result.order]);
-    setCustomer('');
-    setQuantities({});
+    setOrders((current) =>
+      editing
+        ? current.map((entry) =>
+            entry.id === result.order.id ? result.order : entry,
+          )
+        : [...current, result.order],
+    );
     const slot = getPickupSlot(result.order.slotId);
     setMessage(
-      `Preorder taken for ${result.order.customer}: ` +
+      `${editing ? 'Preorder updated' : 'Preorder taken'} for ` +
+        `${result.order.customer}: ` +
         `${formatPriceCents(orderTotalCents(result.order))} ` +
         `(incl. GST), pickup ${result.order.date} ${slot.label}.`,
+    );
+    resetForm();
+  }
+
+  // Load a still-new order back into the form for editing. The
+  // slot picker counts places without this order while editing,
+  // matching editPreorder: it does not compete with itself.
+  function handleEdit(order) {
+    setEditingId(order.id);
+    setCustomer(order.customer);
+    setDate(order.date);
+    setSlotId(order.slotId);
+    setQuantities(
+      Object.fromEntries(order.lines.map((line) => [line.itemId, line.quantity])),
+    );
+    setMessage(`Editing ${order.customer}'s preorder — save or cancel the edit.`);
+  }
+
+  function handleCancelOrder(order) {
+    if (!window.confirm(`Cancel ${order.customer}'s preorder?`)) return;
+    const result = cancelPreorder(orders, order.id);
+    if (!result.ok) {
+      setMessage(REASON_MESSAGES[result.reason] ?? 'That order cannot be cancelled.');
+      return;
+    }
+    setOrders(result.orders);
+    if (editingId === order.id) resetForm();
+    setMessage(
+      `${order.customer}'s preorder is cancelled and its pickup place is free again.`,
     );
   }
 
@@ -135,7 +197,8 @@ export default function BakeryPreorderBoard() {
         Take a preorder for pickup, then move it along the board as it is
         baked, readied and collected. Prices include GST. Each pickup slot
         takes a fixed number of preorders a day — when it is full, offer
-        the next slot with room.
+        the next slot with room. A preorder can be edited or cancelled
+        while it is still new; once it is baking, it is settled.
       </p>
 
       <form onSubmit={handleSubmit}>
@@ -162,7 +225,11 @@ export default function BakeryPreorderBoard() {
             onChange={(event) => setSlotId(event.target.value)}
           >
             {PICKUP_SLOTS.map((slot) => {
-              const usage = slotUsage(orders, date, slot.id);
+              const usage = slotUsage(
+                orders.filter((entry) => entry.id !== editingId),
+                date,
+                slot.id,
+              );
               return (
                 <option key={slot.id} value={slot.id}>
                   {slot.label} — {usage.remaining} of {slot.capacity} places
@@ -193,7 +260,14 @@ export default function BakeryPreorderBoard() {
           Total {formatPriceCents(quoteCents)} incl. GST (GST component{' '}
           {formatPriceCents(gstIncludedCents(quoteCents))})
         </p>
-        <button type="submit">Take preorder</button>
+        <button type="submit">
+          {editingId ? 'Save changes' : 'Take preorder'}
+        </button>
+        {editingId ? (
+          <button type="button" onClick={resetForm}>
+            Cancel edit
+          </button>
+        ) : null}
       </form>
 
       {message ? <p role="status">{message}</p> : null}
@@ -203,6 +277,19 @@ export default function BakeryPreorderBoard() {
           Orders stay on screen, but a refresh will lose the latest changes.
         </p>
       ) : null}
+
+      {(() => {
+        const counts = pickupFlagCounts(orders);
+        if (!counts.overdue && !counts.due_now && !counts.due_today) {
+          return null;
+        }
+        return (
+          <p role="status">
+            Pickup attention: {counts.overdue} overdue, {counts.due_now} due
+            now, {counts.due_today} due later today.
+          </p>
+        );
+      })()}
 
       {boardGroups(orders).map((group) => (
         <section key={group.status}>
@@ -226,6 +313,24 @@ export default function BakeryPreorderBoard() {
                     ))}
                   </ul>
                   Total {formatPriceCents(orderTotalCents(order))} incl. GST
+                  {pickupFlag(order) ? (
+                    <p>
+                      <strong>{PICKUP_FLAG_LABELS[pickupFlag(order)]}</strong>
+                    </p>
+                  ) : null}
+                  {canEdit(order) ? (
+                    <button type="button" onClick={() => handleEdit(order)}>
+                      Edit
+                    </button>
+                  ) : null}
+                  {canCancel(order) ? (
+                    <button
+                      type="button"
+                      onClick={() => handleCancelOrder(order)}
+                    >
+                      Cancel preorder
+                    </button>
+                  ) : null}
                   {canAdvance(order) ? (
                     <button type="button" onClick={() => handleAdvance(order)}>
                       {NEXT_STEP[order.status]}
