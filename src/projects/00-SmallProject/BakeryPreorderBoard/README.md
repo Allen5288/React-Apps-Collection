@@ -9,9 +9,10 @@ more than the ovens and the counter can honestly do. Prices are
 GST-inclusive AUD — the total shown is the total paid, with the
 GST component inside it stated for the receipt.
 
-Commit 2 of 5 (22 Dec 2026): the route is wired in
-`src/App.js` (`/bakeryPreorderBoard`) and orders persist in
-localStorage, so a refresh mid-morning does not wipe the board.
+Commit 3 of 5 (23 Dec 2026): a still-new preorder can be edited
+or cancelled (cancelling frees its slot place), and orders due
+today, due in the open window, or overdue uncollected are
+flagged on the board.
 
 ## The five-day plan
 
@@ -20,13 +21,14 @@ localStorage, so a refresh mid-morning does not wipe the board.
   with named failure reasons, totals + GST component, status
   flow new → baking → ready → collected, the board screen
   grouped by stage, tests.
-- **Day 2 (22 Dec 2026, this commit):** wire the route in
+- **Day 2 (22 Dec 2026):** wire the route in
   `src/App.js` + localStorage persistence, so a refresh
   mid-morning does not wipe the board.
-- **Day 3:** edit or cancel a preorder while it is still new
-  (a baking order cannot be changed — it is already in the
-  oven) + due-slot flags for orders whose pickup window is
-  today or has passed uncollected.
+- **Day 3 (23 Dec 2026, this commit):** edit or cancel a
+  preorder while it is still new (a baking order cannot be
+  changed — it is already in the oven) + due-slot flags for
+  orders whose pickup window is today or has passed
+  uncollected.
 - **Day 4:** demo seed orders across every status + board
   filters and search (status, pickup date, customer name).
 - **Day 5:** day summary — the bake list (units per menu item
@@ -138,9 +140,57 @@ argument, so the rules are tested with `node --test` and no DOM:
   sync between the counter tablet and the office computer, and
   clearing site data clears the board. That is the honest
   scope of a front-end-only case.
-- Same day-1 limits otherwise: capacity counts preorders not
-  units, no payment/notification/edit yet, no trading-day
-  check.
+- Same day-1 limits otherwise at that point: capacity counts
+  preorders not units, no payment/notification, no
+  trading-day check. Edit/cancel arrived on day 3 below.
+
+## 2026-12-23 — Day 3: edit/cancel while new + due-slot flags
+
+Customers change their minds, and the counter needs to see what
+is due before the window closes. Both rules live in `orders.js`
+as pure functions; the screen only calls them:
+
+- `canEdit` / `canCancel` are true only while an order is
+  `new`. Once baking starts the items are in the oven, so
+  changing or cancelling would promise something the bake no
+  longer matches — `editPreorder` refuses with `not_editable`
+  and `cancelPreorder` with `not_cancellable`, by name.
+- `editPreorder` reuses the create validation (customer, date,
+  slot, items, capacity) with two differences: the order does
+  not count against its own slot capacity, so changing a
+  quantity in a full slot it already holds is not a new
+  promise; and keeping the same date and slot is allowed even
+  after that slot has started today, while moving to a
+  different window must pass the full not-in-the-past /
+  not-started / has-room checks. Lines are re-snapshotted from
+  the current menu, so an edit re-quotes at today's prices;
+  the id and `new` status are kept.
+- `cancelPreorder` removes the order and frees its slot place
+  for someone else — unlike a collected order, a cancelled one
+  never used the oven, so the promise can honestly be
+  re-offered. Unknown ids refuse as `order_not_found`.
+- `pickupFlag(order, now)` returns `overdue` (pickup date
+  passed, or today's one-hour window ended, still
+  uncollected), `due_now` (window open), `due_today` (later
+  today), or `null` (future, or already collected).
+  `pickupFlagCounts` summarises the board for the banner.
+- Screen: Edit loads a new order back into the form (Save
+  changes / Cancel edit; the slot picker counts places without
+  the order being edited), Cancel preorder asks first, each
+  card shows its flag, and a banner counts overdue / due now /
+  due later today. Edits and cancels persist through the day-2
+  localStorage save like every other change.
+
+### Honest limits (day 3)
+
+- Flags are computed when the board renders; there is no timer
+  ticking a `due_today` into `due_now` while the tab sits open
+  — any interaction (or a refresh) re-renders with fresh flags.
+- No undo for a cancellation, and no record kept of cancelled
+  orders: the place is freed and the order is gone.
+- Same earlier limits otherwise: capacity counts preorders not
+  units, no payment/notification, no trading-day check,
+  localStorage is per browser/device.
 
 ## How to run the tests
 
@@ -154,8 +204,10 @@ node --test orders.test.js storage.test.js
 with snapshotted lines and merged duplicates, GST-inclusive
 totals and the GST component, every named refusal, the
 started-slot rule, per-date slot capacity (including collected
-orders still counting), one-step status transitions, and board
-grouping. `storage.test.js` covers the save/load round trip,
+orders still counting), one-step status transitions, board
+grouping, edit/cancel only while new (own-slot capacity,
+started-slot keep vs move, cancel freeing a place), and the
+due-slot flags and counts. `storage.test.js` covers the save/load round trip,
 first visit vs saved-empty, corrupt and non-array data,
 malformed-order and duplicate-id dropping, and unreadable or
 missing storage.
