@@ -24,6 +24,13 @@
 // baking starts both are refused by orders.js. Orders due
 // today, due in the open window, or overdue uncollected are
 // flagged on the card and counted in a banner.
+//
+// Day 4: a first visit (nothing ever stored) loads demo seed
+// orders across every status, so the board can be seen working
+// straight away; a stored board, even an empty one, is never
+// re-seeded. Status / pickup-date / customer-name filters narrow
+// the board view only — slot places, flags and storage still see
+// every order.
 import { useEffect, useRef, useState } from 'react';
 import { MENU_ITEMS, PICKUP_SLOTS, getPickupSlot } from './menu.js';
 import {
@@ -34,6 +41,9 @@ import {
   canCancel,
   pickupFlag,
   pickupFlagCounts,
+  demoSeedOrders,
+  filterOrders,
+  hasActiveFilters,
   PICKUP_FLAG_LABELS,
   advanceOrder,
   canAdvance,
@@ -45,7 +55,7 @@ import {
   localDateString,
   STATUS_LABELS,
 } from './orders.js';
-import { loadOrders, saveOrders } from './storage.js';
+import { loadOrders, saveOrders, hasStoredOrders } from './storage.js';
 
 const REASON_MESSAGES = {
   missing_customer: 'Add the customer name first.',
@@ -79,8 +89,13 @@ export default function BakeryPreorderBoard() {
   const [slotId, setSlotId] = useState(PICKUP_SLOTS[1].id);
   const [quantities, setQuantities] = useState({});
   const [orders, setOrders] = useState(() =>
-    loadOrders(window.localStorage),
+    hasStoredOrders(window.localStorage)
+      ? loadOrders(window.localStorage)
+      : demoSeedOrders(),
   );
+  const [filterStatus, setFilterStatus] = useState('all');
+  const [filterDate, setFilterDate] = useState('');
+  const [filterSearch, setFilterSearch] = useState('');
   const [message, setMessage] = useState('');
   const [editingId, setEditingId] = useState(null);
   const [saveFailed, setSaveFailed] = useState(false);
@@ -190,6 +205,20 @@ export default function BakeryPreorderBoard() {
     );
   }
 
+  const filters = {
+    status: filterStatus,
+    date: filterDate,
+    search: filterSearch,
+  };
+  const visibleOrders = filterOrders(orders, filters);
+  const filtersActive = hasActiveFilters(filters);
+
+  function clearFilters() {
+    setFilterStatus('all');
+    setFilterDate('');
+    setFilterSearch('');
+  }
+
   return (
     <section>
       <h2>Bakery Preorder Board</h2>
@@ -291,13 +320,67 @@ export default function BakeryPreorderBoard() {
         );
       })()}
 
-      {boardGroups(orders).map((group) => (
+      <fieldset>
+        <legend>Find a preorder</legend>
+        <label>
+          Customer name
+          <input
+            value={filterSearch}
+            onChange={(event) => setFilterSearch(event.target.value)}
+            placeholder="Search by name"
+          />
+        </label>
+        <label>
+          Status
+          <select
+            value={filterStatus}
+            onChange={(event) => setFilterStatus(event.target.value)}
+          >
+            <option value="all">All statuses</option>
+            {Object.entries(STATUS_LABELS).map(([status, label]) => (
+              <option key={status} value={status}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Pickup date
+          <input
+            type="date"
+            value={filterDate}
+            onChange={(event) => setFilterDate(event.target.value)}
+          />
+        </label>
+        {filtersActive ? (
+          <button type="button" onClick={clearFilters}>
+            Clear filters
+          </button>
+        ) : null}
+        <p role="status">
+          Showing {visibleOrders.length} of {orders.length} preorders.
+        </p>
+      </fieldset>
+
+      {orders.length === 0 ? (
+        <p>
+          The board is empty.{' '}
+          <button type="button" onClick={() => setOrders(demoSeedOrders())}>
+            Load demo orders
+          </button>
+        </p>
+      ) : null}
+      {filtersActive && visibleOrders.length === 0 && orders.length > 0 ? (
+        <p>No preorders match those filters — clear them to see the board.</p>
+      ) : null}
+
+      {boardGroups(visibleOrders).map((group) => (
         <section key={group.status}>
           <h3>
             {group.label} ({group.orders.length})
           </h3>
           {group.orders.length === 0 ? (
-            <p>No orders here yet.</p>
+            <p>{filtersActive ? 'No matching orders here.' : 'No orders here yet.'}</p>
           ) : (
             <ul>
               {group.orders.map((order) => (

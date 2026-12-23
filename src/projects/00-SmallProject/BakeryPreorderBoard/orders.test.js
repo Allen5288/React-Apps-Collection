@@ -22,7 +22,11 @@ import {
   cancelPreorder,
   pickupFlag,
   pickupFlagCounts,
+  demoSeedOrders,
+  filterOrders,
+  hasActiveFilters,
 } from './orders.js';
+import { loadOrders, saveOrders } from './storage.js';
 
 // Fixed "now": Monday 21 Dec 2026, 6:30am local — before the
 // first slot starts, so same-day orders are open.
@@ -406,4 +410,96 @@ test('pickup flag counts summarise the board for the banner', () => {
     now,
   );
   assert.deepEqual(counts, { overdue: 1, due_now: 1, due_today: 2 });
+});
+
+test('demo seed covers every status with snapshot lines and relative dates', () => {
+  const seed = demoSeedOrders(NOW);
+  assert.equal(seed.length, 6);
+  assert.deepEqual(
+    [...new Set(seed.map((order) => order.status))].sort(),
+    [...STATUS_FLOW].sort(),
+  );
+  assert.equal(new Set(seed.map((order) => order.id)).size, seed.length);
+  for (const order of seed) {
+    assert.ok(order.id.startsWith('demo-'));
+    assert.ok(order.customer.trim());
+    assert.ok(getPickupSlot(order.slotId));
+    assert.ok(order.lines.length >= 1);
+    for (const line of order.lines) {
+      const item = getMenuItem(line.itemId);
+      assert.equal(line.name, item.name);
+      assert.equal(line.priceCents, item.priceCents);
+      assert.ok(Number.isInteger(line.quantity) && line.quantity > 0);
+    }
+  }
+  // Relative to the fixed now: five today, one tomorrow, none past.
+  assert.equal(seed.filter((order) => order.date === TODAY).length, 5);
+  assert.equal(
+    seed.filter((order) => order.date === '2026-12-22').length,
+    1,
+  );
+  // A different "now" shifts the dates with it.
+  const later = demoSeedOrders(new Date(2027, 0, 5, 6, 30));
+  assert.ok(later.every((order) => order.date >= '2027-01-05'));
+});
+
+test('demo seed orders survive a storage save/load round trip', () => {
+  const entries = new Map();
+  const fakeStorage = {
+    getItem: (key) => entries.get(key) ?? null,
+    setItem: (key, value) => entries.set(key, value),
+  };
+  const seed = demoSeedOrders(NOW);
+  assert.equal(saveOrders(fakeStorage, seed), true);
+  assert.deepEqual(loadOrders(fakeStorage), seed);
+});
+
+test('filters narrow by status, pickup date and customer search', () => {
+  const seed = demoSeedOrders(NOW);
+  assert.equal(filterOrders(seed).length, seed.length);
+  assert.equal(filterOrders(seed, { status: 'all' }).length, seed.length);
+  assert.deepEqual(
+    filterOrders(seed, { status: 'new' }).map((order) => order.id),
+    ['demo-4', 'demo-5', 'demo-6'],
+  );
+  assert.deepEqual(
+    filterOrders(seed, { date: '2026-12-22' }).map((order) => order.id),
+    ['demo-6'],
+  );
+  // Search is a case-insensitive substring, trimmed.
+  assert.deepEqual(
+    filterOrders(seed, { search: '  CHEN ' }).map((order) => order.id),
+    ['demo-1'],
+  );
+  assert.deepEqual(
+    filterOrders(seed, { search: 'murphy' }).map((order) => order.id),
+    ['demo-5'],
+  );
+  assert.equal(filterOrders(seed, { search: 'nobody' }).length, 0);
+});
+
+test('filters combine with AND and an unknown status matches nothing', () => {
+  const seed = demoSeedOrders(NOW);
+  assert.deepEqual(
+    filterOrders(seed, { status: 'new', date: TODAY }).map(
+      (order) => order.id,
+    ),
+    ['demo-4', 'demo-5'],
+  );
+  assert.equal(
+    filterOrders(seed, { status: 'new', date: TODAY, search: 'doyle' })
+      .length,
+    0,
+  );
+  assert.equal(filterOrders(seed, { status: 'cancelled' }).length, 0);
+  // Filtering is a view: the input list is untouched.
+  assert.equal(seed.length, 6);
+});
+
+test('hasActiveFilters tells a clear board from a narrowed one', () => {
+  assert.equal(hasActiveFilters(), false);
+  assert.equal(hasActiveFilters({ status: 'all', date: '', search: '  ' }), false);
+  assert.equal(hasActiveFilters({ status: 'ready' }), true);
+  assert.equal(hasActiveFilters({ date: TODAY }), true);
+  assert.equal(hasActiveFilters({ search: 'chen' }), true);
 });

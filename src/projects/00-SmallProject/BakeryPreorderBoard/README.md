@@ -9,10 +9,9 @@ more than the ovens and the counter can honestly do. Prices are
 GST-inclusive AUD — the total shown is the total paid, with the
 GST component inside it stated for the receipt.
 
-Commit 3 of 5 (23 Dec 2026): a still-new preorder can be edited
-or cancelled (cancelling frees its slot place), and orders due
-today, due in the open window, or overdue uncollected are
-flagged on the board.
+Commit 4 of 5 (24 Dec 2026): a first visit loads demo seed
+orders across every status, and the board can be filtered by
+status and pickup date and searched by customer name.
 
 ## The five-day plan
 
@@ -24,13 +23,14 @@ flagged on the board.
 - **Day 2 (22 Dec 2026):** wire the route in
   `src/App.js` + localStorage persistence, so a refresh
   mid-morning does not wipe the board.
-- **Day 3 (23 Dec 2026, this commit):** edit or cancel a
+- **Day 3 (23 Dec 2026):** edit or cancel a
   preorder while it is still new (a baking order cannot be
   changed — it is already in the oven) + due-slot flags for
   orders whose pickup window is today or has passed
   uncollected.
-- **Day 4:** demo seed orders across every status + board
-  filters and search (status, pickup date, customer name).
+- **Day 4 (24 Dec 2026, this commit):** demo seed orders
+  across every status + board filters and search (status,
+  pickup date, customer name).
 - **Day 5:** day summary — the bake list (units per menu item
   still to bake), orders per status, takings from collected
   orders — then the case is finished.
@@ -192,6 +192,54 @@ as pure functions; the screen only calls them:
   units, no payment/notification, no trading-day check,
   localStorage is per browser/device.
 
+## 2026-12-24 — Day 4: demo seed + filters and search
+
+A board that opens empty shows nothing, and a busy board needs
+a way to find one customer's order fast. Both pieces are pure
+functions in `orders.js`; the screen only calls them:
+
+- `demoSeedOrders(now)` returns six demo preorders covering
+  every status (collected, ready, baking, and three new — two
+  today, one tomorrow), with lines snapshotted from today's
+  menu the same way `createPreorder` snapshots them and fixed
+  `demo-*` ids that cannot collide with form orders. Dates are
+  relative to today, so the demo never opens already stale.
+  The screen loads the seed only when `hasStoredOrders` says
+  nothing has ever been stored: a stored board — even an empty
+  one the counter cleared — is never re-seeded, and a corrupt
+  entry is never papered over. An empty board offers a
+  "Load demo orders" button instead, so restoring the demo is
+  always a deliberate click. Seed orders are ordinary orders
+  from then on: they advance, edit and cancel under the same
+  rules, count against slot capacity, and persist on the first
+  change like any other order.
+- `filterOrders(orders, { status, date, search })` narrows the
+  board view with AND across the three fields: an exact status
+  (or `all`), an exact pickup date, and a case-insensitive
+  substring of the customer name. A status outside the flow
+  matches nothing rather than silently showing everything.
+  `hasActiveFilters` drives the Clear filters button, the
+  "Showing X of Y preorders" count and the no-match message.
+- Filtering is a view only: slot places in the form, the
+  pickup-attention banner and what is stored always see every
+  order, so narrowing the view can never free a slot place or
+  hide an overdue order from the banner.
+
+### Honest limits (day 4)
+
+- Search matches the customer name only, not items — "who
+  ordered sourdough" is the day-5 bake list's job, not a
+  search box.
+- Demo orders are not labelled on their cards beyond their
+  names; they behave exactly like real preorders, which is the
+  point of the demo, but a first-time viewer should clear or
+  collect them before taking real orders against the same
+  slots.
+- Same earlier limits otherwise: capacity counts preorders not
+  units, no payment/notification, no trading-day check,
+  localStorage is per browser/device, flags refresh on render
+  rather than on a timer.
+
 ## How to run the tests
 
 From this folder:
@@ -207,7 +255,9 @@ started-slot rule, per-date slot capacity (including collected
 orders still counting), one-step status transitions, board
 grouping, edit/cancel only while new (own-slot capacity,
 started-slot keep vs move, cancel freeing a place), and the
-due-slot flags and counts. `storage.test.js` covers the save/load round trip,
+due-slot flags and counts, the demo seed (every status,
+snapshot lines, relative dates, storage round trip), and the
+status/date/customer filters. `storage.test.js` covers the save/load round trip,
 first visit vs saved-empty, corrupt and non-array data,
 malformed-order and duplicate-id dropping, and unreadable or
 missing storage.
