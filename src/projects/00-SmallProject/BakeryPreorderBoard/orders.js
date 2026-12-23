@@ -275,3 +275,133 @@ export function pickupFlagCounts(orders, now = new Date()) {
   }
   return counts;
 }
+
+// --- Day 4: demo seed orders, and board filters / search ---
+
+function dateOffsetString(now, offsetDays) {
+  const date = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  date.setDate(date.getDate() + offsetDays);
+  return localDateString(date);
+}
+
+function seedLines(requested) {
+  return requested.map(({ itemId, quantity }) => {
+    const item = getMenuItem(itemId);
+    return {
+      itemId: item.id,
+      name: item.name,
+      priceCents: item.priceCents,
+      quantity,
+    };
+  });
+}
+
+// Demo orders for a first visit, so the board shows every stage
+// instead of four empty columns. Dates are relative to `now`
+// (today and tomorrow), lines snapshot today's menu prices the
+// same way createPreorder does, and ids are fixed demo-* ids so
+// they are recognisable and never collide with order-<timestamp>
+// ids from the form. The screen loads these only when nothing
+// has ever been stored (see hasStoredOrders in storage.js), so
+// a real board — even an empty one the counter cleared — is
+// never overwritten or re-seeded.
+export function demoSeedOrders(now = new Date()) {
+  const today = dateOffsetString(now, 0);
+  const tomorrow = dateOffsetString(now, 1);
+  const seed = [
+    {
+      id: 'demo-1',
+      customer: 'Mia Chen',
+      date: today,
+      slotId: 'slot-0700',
+      status: 'collected',
+      lines: [{ itemId: 'sourdough-loaf', quantity: 1 }],
+    },
+    {
+      id: 'demo-2',
+      customer: 'Jack Thompson',
+      date: today,
+      slotId: 'slot-0800',
+      status: 'ready',
+      lines: [
+        { itemId: 'croissant', quantity: 4 },
+        { itemId: 'banana-bread-slice', quantity: 2 },
+      ],
+    },
+    {
+      id: 'demo-3',
+      customer: 'Priya Nair',
+      date: today,
+      slotId: 'slot-0900',
+      status: 'baking',
+      lines: [
+        { itemId: 'wholemeal-loaf', quantity: 1 },
+        { itemId: 'cinnamon-scroll', quantity: 2 },
+      ],
+    },
+    {
+      id: 'demo-4',
+      customer: 'Sam Okafor',
+      date: today,
+      slotId: 'slot-1000',
+      status: 'new',
+      lines: [{ itemId: 'sausage-roll', quantity: 6 }],
+    },
+    {
+      id: 'demo-5',
+      customer: 'Ella Murphy',
+      date: today,
+      slotId: 'slot-1200',
+      status: 'new',
+      lines: [
+        { itemId: 'almond-croissant', quantity: 2 },
+        { itemId: 'lamington', quantity: 4 },
+      ],
+    },
+    {
+      id: 'demo-6',
+      customer: 'Liam Doyle',
+      date: tomorrow,
+      slotId: 'slot-0800',
+      status: 'new',
+      lines: [
+        { itemId: 'white-tin-loaf', quantity: 2 },
+        { itemId: 'spinach-feta-roll', quantity: 3 },
+      ],
+    },
+  ];
+  return seed.map((order) => ({ ...order, lines: seedLines(order.lines) }));
+}
+
+// Board filters: status, pickup date and a customer-name search,
+// combined with AND so the counter can narrow to, say, today's
+// ready orders for "chen". An empty/'all' status, an empty date
+// and a blank search each mean "no restriction on that field";
+// a status outside the flow matches nothing rather than silently
+// showing everything. Search is a case-insensitive substring of
+// the customer name. Filtering is a view only — it never changes
+// slot usage, flags or what is stored. Input is never mutated.
+export function filterOrders(orders, filters = {}) {
+  const status = filters.status ?? 'all';
+  const date = (filters.date ?? '').trim();
+  const search = (filters.search ?? '').trim().toLowerCase();
+  return orders.filter((order) => {
+    if (status !== 'all' && status !== '' && order.status !== status) {
+      return false;
+    }
+    if (date && order.date !== date) return false;
+    if (search && !order.customer.toLowerCase().includes(search)) {
+      return false;
+    }
+    return true;
+  });
+}
+
+export function hasActiveFilters(filters = {}) {
+  const status = filters.status ?? 'all';
+  return (
+    (status !== 'all' && status !== '') ||
+    Boolean((filters.date ?? '').trim()) ||
+    Boolean((filters.search ?? '').trim())
+  );
+}
