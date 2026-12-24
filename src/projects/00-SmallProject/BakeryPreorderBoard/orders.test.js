@@ -25,6 +25,8 @@ import {
   demoSeedOrders,
   filterOrders,
   hasActiveFilters,
+  isDemoOrder,
+  daySummary,
 } from './orders.js';
 import { loadOrders, saveOrders } from './storage.js';
 
@@ -502,4 +504,128 @@ test('hasActiveFilters tells a clear board from a narrowed one', () => {
   assert.equal(hasActiveFilters({ status: 'ready' }), true);
   assert.equal(hasActiveFilters({ date: TODAY }), true);
   assert.equal(hasActiveFilters({ search: 'chen' }), true);
+});
+
+test('day summary of an empty day is all zeros, no busiest slot', () => {
+  const summary = daySummary([], TODAY);
+  assert.equal(summary.date, TODAY);
+  assert.equal(summary.totalOrders, 0);
+  assert.deepEqual(summary.byStatus, {
+    new: 0,
+    baking: 0,
+    ready: 0,
+    collected: 0,
+  });
+  assert.equal(summary.uncollectedCount, 0);
+  assert.equal(summary.itemCount, 0);
+  assert.equal(summary.loafCount, 0);
+  assert.deepEqual(summary.bakeList, []);
+  assert.equal(summary.collectedCents, 0);
+  assert.equal(summary.outstandingCents, 0);
+  assert.equal(summary.busiestSlot, null);
+  assert.deepEqual(summary.slotCounts, []);
+});
+
+test('day summary counts statuses, items, loaves and takings for the seed day', () => {
+  const summary = daySummary(demoSeedOrders(NOW), TODAY);
+  // Five of the six seed orders are for today (one is tomorrow).
+  assert.equal(summary.totalOrders, 5);
+  assert.deepEqual(summary.byStatus, {
+    new: 2,
+    baking: 1,
+    ready: 1,
+    collected: 1,
+  });
+  assert.equal(summary.uncollectedCount, 4);
+  assert.equal(summary.itemCount, 22);
+  // Sourdough (collected) + wholemeal (baking) are the loaves.
+  assert.equal(summary.loafCount, 2);
+  // Takings are collected only: the $9.50 sourdough. The rest
+  // is still to collect, and the two add to the day's value.
+  assert.equal(summary.collectedCents, 950);
+  assert.equal(summary.collectedGstCents, gstIncludedCents(950));
+  assert.equal(summary.outstandingCents, 12300);
+  assert.equal(summary.totalValueCents, 13250);
+  // Every seed order is demo, so real takings are honestly $0.
+  assert.equal(summary.demoOrders, 5);
+  assert.equal(summary.realOrders, 0);
+  assert.equal(summary.demoCollectedCents, 950);
+  assert.equal(summary.realCollectedCents, 0);
+});
+
+test('bake list is new orders only, most units first', () => {
+  const summary = daySummary(demoSeedOrders(NOW), TODAY);
+  // New today: 6 sausage rolls; 2 almond croissants + 4
+  // lamingtons. Baking/ready/collected items are not re-baked.
+  assert.deepEqual(summary.bakeList, [
+    { itemId: 'sausage-roll', name: 'Sausage Roll', quantity: 6 },
+    { itemId: 'lamington', name: 'Lamington', quantity: 4 },
+    { itemId: 'almond-croissant', name: 'Almond Croissant', quantity: 2 },
+  ]);
+  // Tomorrow scopes to the one order due then.
+  const tomorrow = daySummary(demoSeedOrders(NOW), '2026-12-22');
+  assert.equal(tomorrow.totalOrders, 1);
+  assert.equal(tomorrow.itemCount, 5);
+  assert.equal(tomorrow.loafCount, 2);
+  assert.deepEqual(
+    tomorrow.bakeList.map((entry) => [entry.itemId, entry.quantity]),
+    [
+      ['spinach-feta-roll', 3],
+      ['white-tin-loaf', 2],
+    ],
+  );
+});
+
+test('busiest slot: most orders wins, earliest window breaks a tie', () => {
+  // Seed day: one order per slot, so the 7am window wins.
+  const seed = daySummary(demoSeedOrders(NOW), TODAY);
+  assert.equal(seed.busiestSlot.slotId, 'slot-0700');
+  assert.equal(seed.busiestSlot.orders, 1);
+  assert.deepEqual(
+    seed.slotCounts.map((entry) => entry.slotId),
+    ['slot-0700', 'slot-0800', 'slot-0900', 'slot-1000', 'slot-1200'],
+  );
+  const mk = (id, slotId, status = 'new') => ({
+    id,
+    customer: 'Sam',
+    date: TODAY,
+    slotId,
+    lines: [
+      { itemId: 'croissant', name: 'Butter Croissant', priceCents: 550, quantity: 2 },
+    ],
+    status,
+  });
+  const busy = daySummary(
+    [mk('o1', 'slot-1000'), mk('o2', 'slot-1000'), mk('o3', 'slot-0800')],
+    TODAY,
+  );
+  assert.equal(busy.busiestSlot.slotId, 'slot-1000');
+  assert.equal(busy.busiestSlot.orders, 2);
+  assert.equal(busy.busiestSlot.itemCount, 4);
+  assert.equal(busy.busiestSlot.label, getPickupSlot('slot-1000').label);
+});
+
+test('real and demo takings split, and the input is untouched', () => {
+  const real = createPreorder(
+    validInput({ id: 'order-1', lines: [{ itemId: 'sourdough-loaf', quantity: 2 }] }),
+    [],
+    NOW,
+  ).order;
+  const board = [
+    ...demoSeedOrders(NOW),
+    { ...real, status: 'collected' },
+  ];
+  const before = JSON.stringify(board);
+  const summary = daySummary(board, TODAY);
+  assert.equal(summary.demoOrders, 5);
+  assert.equal(summary.realOrders, 1);
+  assert.equal(summary.collectedCents, 950 + 1900);
+  assert.equal(summary.demoCollectedCents, 950);
+  assert.equal(summary.realCollectedCents, 1900);
+  assert.equal(isDemoOrder({ id: 'demo-1' }), true);
+  assert.equal(isDemoOrder(real), false);
+  assert.equal(isDemoOrder(null), false);
+  // No date means every order on the board, tomorrow included.
+  assert.equal(daySummary(board).totalOrders, 7);
+  assert.equal(JSON.stringify(board), before);
 });

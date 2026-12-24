@@ -31,6 +31,14 @@
 // re-seeded. Status / pickup-date / customer-name filters narrow
 // the board view only — slot places, flags and storage still see
 // every order.
+//
+// Day 5: a day summary panel for one pickup date (today by
+// default) — orders per status, units and loaves promised, the
+// bake list of what is still to bake, takings from collected
+// orders with demo orders split out, the busiest pickup slot
+// and how many orders are still uncollected. It reads every
+// order for the date, never the filtered view, so narrowing
+// the board cannot shrink the day's numbers.
 import { useEffect, useRef, useState } from 'react';
 import { MENU_ITEMS, PICKUP_SLOTS, getPickupSlot } from './menu.js';
 import {
@@ -44,6 +52,7 @@ import {
   demoSeedOrders,
   filterOrders,
   hasActiveFilters,
+  daySummary,
   PICKUP_FLAG_LABELS,
   advanceOrder,
   canAdvance,
@@ -92,6 +101,9 @@ export default function BakeryPreorderBoard() {
     hasStoredOrders(window.localStorage)
       ? loadOrders(window.localStorage)
       : demoSeedOrders(),
+  );
+  const [summaryDate, setSummaryDate] = useState(() =>
+    localDateString(new Date()),
   );
   const [filterStatus, setFilterStatus] = useState('all');
   const [filterDate, setFilterDate] = useState('');
@@ -204,6 +216,8 @@ export default function BakeryPreorderBoard() {
       `${result.order.customer} is now ${STATUS_LABELS[result.order.status].toLowerCase()}.`,
     );
   }
+
+  const summary = daySummary(orders, summaryDate);
 
   const filters = {
     status: filterStatus,
@@ -319,6 +333,67 @@ export default function BakeryPreorderBoard() {
           </p>
         );
       })()}
+
+      <fieldset>
+        <legend>Day summary</legend>
+        <label>
+          Pickup date
+          <input
+            type="date"
+            value={summaryDate}
+            onChange={(event) => setSummaryDate(event.target.value)}
+          />
+        </label>
+        {summary.totalOrders === 0 ? (
+          <p>No preorders for {summaryDate} yet.</p>
+        ) : (
+          <>
+            <p role="status">
+              {summary.totalOrders} preorders ({summary.realOrders} real
+              {summary.demoOrders
+                ? `, ${summary.demoOrders} demo`
+                : ''}):{' '}
+              {Object.entries(STATUS_LABELS)
+                .map(
+                  ([status, label]) =>
+                    `${summary.byStatus[status]} ${label.toLowerCase()}`,
+                )
+                .join(', ')}
+              . {summary.uncollectedCount} still to collect.
+            </p>
+            <p>
+              {summary.itemCount} items promised, {summary.loafCount} of
+              them loaves. Busiest pickup slot:{' '}
+              {summary.busiestSlot.label} ({summary.busiestSlot.orders}{' '}
+              preorders, {summary.busiestSlot.itemCount} items).
+            </p>
+            <p>
+              Takings collected {formatPriceCents(summary.collectedCents)}{' '}
+              incl. GST (GST component{' '}
+              {formatPriceCents(summary.collectedGstCents)})
+              {summary.demoOrders
+                ? ` — ${formatPriceCents(summary.realCollectedCents)} real, ` +
+                  `${formatPriceCents(summary.demoCollectedCents)} demo`
+                : ''}
+              . Still to collect {formatPriceCents(summary.outstandingCents)}.
+            </p>
+            {summary.bakeList.length ? (
+              <>
+                <p>Still to bake (new preorders):</p>
+                <ul>
+                  {summary.bakeList.map((entry) => (
+                    <li key={entry.itemId}>
+                      {entry.quantity} × {entry.name}
+                    </li>
+                  ))}
+                </ul>
+              </>
+            ) : (
+              <p>Nothing left to bake — no new preorders for this date.</p>
+            )}
+          </>
+        )}
+      </fieldset>
 
       <fieldset>
         <legend>Find a preorder</legend>

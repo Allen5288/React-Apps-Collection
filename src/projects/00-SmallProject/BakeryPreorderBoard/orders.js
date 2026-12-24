@@ -405,3 +405,125 @@ export function hasActiveFilters(filters = {}) {
     Boolean((filters.search ?? '').trim())
   );
 }
+
+// --- Day 5: day summary / bake list ---
+
+// Demo orders carry no flag field; they are recognisable by the
+// fixed demo-* ids demoSeedOrders gives them, which form orders
+// (order-<timestamp>) never use. That is enough to keep demo
+// takings from being read as real money in the summary below.
+export function isDemoOrder(order) {
+  return typeof order?.id === 'string' && order.id.startsWith('demo-');
+}
+
+// One day's numbers for the counter and the bakers, from the
+// orders for that pickup date (every order when no date is
+// given). Pure and read-only, like the rest of this module:
+//
+// - byStatus counts each stage; uncollected is everything not
+//   yet collected, the number still owed a pickup.
+// - itemCount is every unit promised that day; loafCount is
+//   the Bread-category share of it (looked up on today's menu,
+//   so a line for an item since removed from the menu counts
+//   as an item but not as a loaf).
+// - bakeList is units per item still to bake: new orders only.
+//   Baking orders are already in the oven and ready/collected
+//   are done, so counting them would have the bakers make
+//   everything twice. Most units first, then name.
+// - Money stays in integer cents from the snapshot lines:
+//   collectedCents is the day's takings (what has actually
+//   gone out), outstandingCents is the value still to collect,
+//   and the demo/real split of both order counts and takings
+//   stops seed orders inflating the till.
+// - busiestSlot is the pickup window holding the most orders
+//   that day (earliest window wins a tie), or null on an
+//   empty day. slotCounts keeps every used window in slot
+//   order for the panel.
+export function daySummary(orders, date = null) {
+  const scoped = date
+    ? orders.filter((order) => order.date === date)
+    : orders.slice();
+  const byStatus = Object.fromEntries(STATUS_FLOW.map((s) => [s, 0]));
+  const bake = new Map();
+  const slots = new Map();
+  let itemCount = 0;
+  let loafCount = 0;
+  let collectedCents = 0;
+  let outstandingCents = 0;
+  let demoOrders = 0;
+  let demoCollectedCents = 0;
+
+  for (const order of scoped) {
+    if (order.status in byStatus) byStatus[order.status] += 1;
+    const total = orderTotalCents(order);
+    const items = orderItemCount(order);
+    itemCount += items;
+    for (const line of order.lines) {
+      if (getMenuItem(line.itemId)?.category === 'Bread') {
+        loafCount += line.quantity;
+      }
+      if (order.status === 'new') {
+        const entry = bake.get(line.itemId) ?? {
+          itemId: line.itemId,
+          name: line.name,
+          quantity: 0,
+        };
+        entry.quantity += line.quantity;
+        bake.set(line.itemId, entry);
+      }
+    }
+    if (order.status === 'collected') collectedCents += total;
+    else outstandingCents += total;
+    if (isDemoOrder(order)) {
+      demoOrders += 1;
+      if (order.status === 'collected') demoCollectedCents += total;
+    }
+    const slotEntry = slots.get(order.slotId) ?? {
+      slotId: order.slotId,
+      label: getPickupSlot(order.slotId)?.label ?? order.slotId,
+      startMinutes: getPickupSlot(order.slotId)?.startMinutes ?? 0,
+      orders: 0,
+      itemCount: 0,
+    };
+    slotEntry.orders += 1;
+    slotEntry.itemCount += items;
+    slots.set(order.slotId, slotEntry);
+  }
+
+  const slotCounts = [...slots.values()].sort(
+    (a, b) => a.startMinutes - b.startMinutes,
+  );
+  const busiest = slotCounts.reduce(
+    (best, entry) => (!best || entry.orders > best.orders ? entry : best),
+    null,
+  );
+
+  return {
+    date,
+    totalOrders: scoped.length,
+    byStatus,
+    uncollectedCount: scoped.length - byStatus.collected,
+    itemCount,
+    loafCount,
+    bakeList: [...bake.values()].sort(
+      (a, b) => b.quantity - a.quantity || a.name.localeCompare(b.name),
+    ),
+    collectedCents,
+    collectedGstCents: gstIncludedCents(collectedCents),
+    outstandingCents,
+    totalValueCents: collectedCents + outstandingCents,
+    demoOrders,
+    realOrders: scoped.length - demoOrders,
+    demoCollectedCents,
+    realCollectedCents: collectedCents - demoCollectedCents,
+    slotCounts: slotCounts.map(({ startMinutes, ...entry }) => entry),
+    busiestSlot: busiest
+      ? {
+          slotId: busiest.slotId,
+          label: busiest.label,
+          orders: busiest.orders,
+          itemCount: busiest.itemCount,
+        }
+      : null,
+  };
+}
