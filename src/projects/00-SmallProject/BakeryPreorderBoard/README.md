@@ -9,9 +9,10 @@ more than the ovens and the counter can honestly do. Prices are
 GST-inclusive AUD — the total shown is the total paid, with the
 GST component inside it stated for the receipt.
 
-Commit 4 of 5 (24 Dec 2026): a first visit loads demo seed
-orders across every status, and the board can be filtered by
-status and pickup date and searched by customer name.
+Commit 5 of 5 (25 Dec 2026): a day summary panel — orders per
+status, units and loaves promised, the bake list, takings from
+collected orders with demo orders split out, the busiest pickup
+slot and the uncollected count. The case is finished.
 
 ## The five-day plan
 
@@ -28,12 +29,13 @@ status and pickup date and searched by customer name.
   changed — it is already in the oven) + due-slot flags for
   orders whose pickup window is today or has passed
   uncollected.
-- **Day 4 (24 Dec 2026, this commit):** demo seed orders
+- **Day 4 (24 Dec 2026):** demo seed orders
   across every status + board filters and search (status,
   pickup date, customer name).
-- **Day 5:** day summary — the bake list (units per menu item
-  still to bake), orders per status, takings from collected
-  orders — then the case is finished.
+- **Day 5 (25 Dec 2026, this commit):** day summary — the bake
+  list (units per menu item still to bake), orders per status,
+  takings from collected orders, busiest pickup slot,
+  uncollected count. Case finished.
 
 ## What it does for the business
 
@@ -240,6 +242,95 @@ functions in `orders.js`; the screen only calls them:
   localStorage is per browser/device, flags refresh on render
   rather than on a timer.
 
+## 2026-12-25 — Day 5: day summary / bake list (case finished)
+
+The board now answers the two questions the day actually turns
+on: what still has to go in the oven, and what has the day
+taken so far. Both come from one pure function,
+`daySummary(orders, date)` in `orders.js`, scoped to a pickup
+date (every order when no date is given) and read-only like
+the rest of the module:
+
+- Orders per status and the uncollected count — everything
+  still owed a pickup, at a glance.
+- Units promised that day and the loaf share of them
+  (Bread-category lines, looked up on today's menu).
+- The bake list: units per menu item from **new** orders
+  only, most units first. Baking orders are already in the
+  oven and ready/collected are done, so counting them would
+  have the bakers make everything twice.
+- Money in integer cents from the snapshot lines: takings
+  are collected orders only (what has actually gone out,
+  GST component stated), with the value still to collect
+  beside it. Demo seed orders are split out of both the
+  order count and the takings — they carry fixed `demo-*`
+  ids (`isDemoOrder`), so a first visit's seed can never be
+  read as real money at the till.
+- The busiest pickup slot for the date (most orders,
+  earliest window wins a tie), with per-slot counts behind
+  it, so tomorrow's roster can be planned around the rush
+  that actually happened.
+
+The screen adds a Day summary panel with its own date picker
+(today by default). It reads every order for that date,
+never the filtered board view, so narrowing the board to one
+customer cannot shrink the day's numbers — the same
+view-vs-domain separation as the day-4 filters.
+
+### How to run it
+
+From the repo root: `npm install`, then `npm run dev`, and
+open `/bakeryPreorderBoard`. Take a preorder from the form
+(customer, pickup date and slot — places left shown per slot,
+a quantity per menu item, live GST-inclusive total), then
+move it along the board with Start baking → Mark ready →
+Mark collected. A still-new preorder can be edited or
+cancelled; the filters find one customer's order; the day
+summary panel shows the bake list and takings for the chosen
+date. A first visit loads six demo orders so every stage is
+visible straight away — clear or collect them before taking
+real orders against the same slots.
+
+### What it does for the bakery
+
+Preorders stop living on a notepad by the till. The counter
+can only promise what the ovens can do — each pickup slot
+holds a fixed number of preorders a day and refuses by name
+when full — every customer is quoted GST-inclusive prices
+snapshotted at order time, the board shows what is new, in
+the oven, bagged and waiting, or gone, earliest pickup
+first, with overdue pickups flagged before the window closes.
+At any point the bake list says exactly what still has to be
+made and the summary says what the day has taken, with demo
+orders never inflating either.
+
+### Honest limits (finished case)
+
+- localStorage only, per browser and per device: no sync
+  between the counter tablet and another computer, and
+  clearing site data clears the board. No accounts, no
+  server, no backup.
+- No payments and no customer notifications: takings means
+  "collected orders' value", not money through a till or a
+  card terminal, and nobody is texted when an order is ready.
+- Capacity counts preorders, not units — one order for
+  twenty croissants takes one slot place — and there is no
+  trading-day check, so a Sunday preorder is accepted if the
+  slot has room.
+- Demo orders are recognised by their `demo-*` ids rather
+  than a stored flag; that is reliable for orders this app
+  creates (form orders are `order-<timestamp>`), but a
+  hand-edited storage entry could fool the split.
+- Flags and the summary refresh when the board renders;
+  there is no timer ticking while the tab sits open.
+- Search matches customer name only. No undo for a
+  cancellation, and cancelled orders leave no record.
+- The logic is tested with `node --test` (below) and the
+  screen bundles cleanly, but no full `vite build` was run
+  in the environment this commit was prepared in (no
+  `node_modules` there), so that last check belongs to a
+  machine with the repo installed.
+
 ## How to run the tests
 
 From this folder:
@@ -256,8 +347,11 @@ orders still counting), one-step status transitions, board
 grouping, edit/cancel only while new (own-slot capacity,
 started-slot keep vs move, cancel freeing a place), and the
 due-slot flags and counts, the demo seed (every status,
-snapshot lines, relative dates, storage round trip), and the
-status/date/customer filters. `storage.test.js` covers the save/load round trip,
+snapshot lines, relative dates, storage round trip), the
+status/date/customer filters, and the day summary (empty day,
+status/item/loaf counts, bake list from new orders only,
+busiest slot with earliest-window tie-break, demo/real
+takings split). `storage.test.js` covers the save/load round trip,
 first visit vs saved-empty, corrupt and non-array data,
 malformed-order and duplicate-id dropping, and unreadable or
 missing storage.
