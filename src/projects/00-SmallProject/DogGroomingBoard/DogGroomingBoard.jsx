@@ -1,0 +1,377 @@
+// DogGroomingBoard.jsx — the appointment board screen for the
+// dog grooming case.
+//
+// The counter books a dog in (owner, dog and size, service and
+// add-ons, groomer, date and start time), the appointment joins
+// the board, and the board shows the dog moving through booked
+// -> checked in -> grooming -> ready -> collected, grouped by
+// stage with the earliest appointment first. The component holds
+// no booking rules itself — it calls services.js /
+// appointments.js for everything, including the live quote under
+// the form and each groomer's booked minutes for the chosen
+// date, so the rules stay testable without rendering anything
+// (see appointments.test.js).
+//
+// Prices are GST-inclusive AUD: the total shown is the total
+// paid, with the GST component inside it stated for the receipt.
+// A bigger dog costs more and takes longer; the quote shows
+// both before the booking is taken.
+//
+// Day 1 scope, stated plainly: appointments live in component
+// state only, so a refresh clears the board, and the screen is
+// not yet wired into src/App.js. Routing and localStorage
+// persistence are day 2 (see README) — this commit lands the
+// price list, the rules, the tests and the screen they drive.
+import { useState } from 'react';
+import {
+  ADD_ONS,
+  DOG_SIZES,
+  GROOMERS,
+  SERVICES,
+  START_TIMES,
+  getGroomer,
+  getService,
+} from './services.js';
+import {
+  advanceAppointment,
+  appointmentEndMinutes,
+  appointmentTotalCents,
+  boardGroups,
+  canAdvance,
+  createAppointment,
+  formatDuration,
+  formatPriceCents,
+  groomerDayLoad,
+  gstIncludedCents,
+  localDateString,
+  minutesLabel,
+  quoteAppointment,
+  STATUS_LABELS,
+} from './appointments.js';
+
+const REASON_MESSAGES = {
+  missing_owner: 'Add the owner name first.',
+  missing_dog: "Add the dog's name first.",
+  invalid_date: 'Pick a valid appointment date.',
+  date_in_past: 'That date has already passed — pick today or later.',
+  unknown_service: 'Pick a service.',
+  unknown_size: "Pick the dog's size.",
+  missing_puppy_age: 'A puppy intro needs the puppy age in months.',
+  puppy_too_young:
+    'That puppy is under 3 months — too young for a salon groom yet.',
+  puppy_too_old:
+    'That dog has outgrown the puppy intro — book a bath or full groom instead.',
+  unknown_addon: 'One of those add-ons is not on the price list.',
+  addon_included:
+    'That add-on is already included in the service — no need to charge for it twice.',
+  unknown_groomer: 'Pick a groomer.',
+  groomer_not_qualified:
+    'That groomer does not do this service — pick another groomer.',
+  unknown_start_time: 'Pick a start time.',
+  start_passed:
+    'That start time has already passed today — pick a later start, or tomorrow.',
+  finishes_after_close:
+    'That groom would run past the 5pm close — pick an earlier start.',
+  groomer_busy:
+    'That groomer already has a dog at that time — pick another start or groomer.',
+  groomer_day_full:
+    "That groomer's day is full — their booked grooming minutes are at the cap. Offer another groomer or another day.",
+  already_collected: 'That dog has already been collected.',
+};
+
+const NEXT_STEP = {
+  booked: 'Check in',
+  'checked-in': 'Start grooming',
+  grooming: 'Mark ready',
+  ready: 'Mark collected',
+};
+
+export default function DogGroomingBoard() {
+  const [ownerName, setOwnerName] = useState('');
+  const [dogName, setDogName] = useState('');
+  const [dogSize, setDogSize] = useState(DOG_SIZES[1].id);
+  const [serviceId, setServiceId] = useState(SERVICES[1].id);
+  const [puppyAgeMonths, setPuppyAgeMonths] = useState('');
+  const [addOnIds, setAddOnIds] = useState([]);
+  const [groomerId, setGroomerId] = useState(GROOMERS[0].id);
+  const [date, setDate] = useState(() => localDateString(new Date()));
+  const [startTimeId, setStartTimeId] = useState(START_TIMES[1].id);
+  const [notes, setNotes] = useState('');
+  const [appointments, setAppointments] = useState([]);
+  const [message, setMessage] = useState('');
+
+  // Live quote from the same rules createAppointment snapshots.
+  const quote = quoteAppointment({ serviceId, dogSize, addOnIds });
+  const start = START_TIMES.find((entry) => entry.id === startTimeId);
+
+  function toggleAddOn(addOnId) {
+    setAddOnIds((current) =>
+      current.includes(addOnId)
+        ? current.filter((entry) => entry !== addOnId)
+        : [...current, addOnId],
+    );
+  }
+
+  function handleSubmit(event) {
+    event.preventDefault();
+    const result = createAppointment(
+      {
+        ownerName,
+        dogName,
+        dogSize,
+        serviceId,
+        puppyAgeMonths:
+          puppyAgeMonths === '' ? undefined : Number(puppyAgeMonths),
+        addOnIds,
+        groomerId,
+        date,
+        startTimeId,
+        notes,
+        id: `appointment-${Date.now()}`,
+      },
+      appointments,
+    );
+    if (!result.ok) {
+      setMessage(
+        REASON_MESSAGES[result.reason] ?? 'That booking was refused.',
+      );
+      return;
+    }
+    setAppointments((current) => [...current, result.appointment]);
+    setOwnerName('');
+    setDogName('');
+    setAddOnIds([]);
+    setNotes('');
+    setMessage(
+      `Booked ${result.appointment.dogName} (${result.appointment.ownerName}) ` +
+        `for a ${result.appointment.serviceName.toLowerCase()} with ` +
+        `${getGroomer(result.appointment.groomerId).name} on ` +
+        `${result.appointment.date} at ` +
+        `${minutesLabel(result.appointment.startMinutes)}, ready about ` +
+        `${minutesLabel(appointmentEndMinutes(result.appointment))}: ` +
+        `${formatPriceCents(appointmentTotalCents(result.appointment))} ` +
+        `(incl. GST).`,
+    );
+  }
+
+  function handleAdvance(appointment) {
+    const result = advanceAppointment(appointment);
+    if (!result.ok) {
+      setMessage(
+        REASON_MESSAGES[result.reason] ?? 'That dog cannot move on.',
+      );
+      return;
+    }
+    setAppointments((current) =>
+      current.map((entry) =>
+        entry.id === appointment.id ? result.appointment : entry,
+      ),
+    );
+    setMessage(
+      `${result.appointment.dogName} is now ` +
+        `${STATUS_LABELS[result.appointment.status].toLowerCase()}.`,
+    );
+  }
+
+  return (
+    <section>
+      <h2>Dog Grooming Board</h2>
+      <p>
+        Book a dog in with a groomer, then move it along the board as it is
+        checked in, groomed, readied and collected. Prices include GST and
+        scale with the dog's size, and so does the time booked — a groomer
+        grooms one dog at a time, up to a daily cap of grooming minutes.
+      </p>
+
+      <form onSubmit={handleSubmit}>
+        <label>
+          Owner
+          <input
+            value={ownerName}
+            onChange={(event) => setOwnerName(event.target.value)}
+            placeholder="Owner name"
+          />
+        </label>
+        <label>
+          Dog
+          <input
+            value={dogName}
+            onChange={(event) => setDogName(event.target.value)}
+            placeholder="Dog's name"
+          />
+        </label>
+        <label>
+          Dog size
+          <select
+            value={dogSize}
+            onChange={(event) => setDogSize(event.target.value)}
+          >
+            {DOG_SIZES.map((size) => (
+              <option key={size.id} value={size.id}>
+                {size.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Service
+          <select
+            value={serviceId}
+            onChange={(event) => setServiceId(event.target.value)}
+          >
+            {SERVICES.map((service) => (
+              <option key={service.id} value={service.id}>
+                {service.name} — from {formatPriceCents(service.basePriceCents)}{' '}
+                (small dog), {formatDuration(service.baseMinutes)}
+              </option>
+            ))}
+          </select>
+        </label>
+        <p>{getService(serviceId)?.description}</p>
+        {serviceId === 'puppy-intro' ? (
+          <label>
+            Puppy age (months, 3 to 6)
+            <input
+              type="number"
+              min="0"
+              step="1"
+              value={puppyAgeMonths}
+              onChange={(event) => setPuppyAgeMonths(event.target.value)}
+            />
+          </label>
+        ) : null}
+
+        <fieldset>
+          <legend>Add-ons (GST-inclusive)</legend>
+          {ADD_ONS.map((addOn) => (
+            <label key={addOn.id}>
+              <input
+                type="checkbox"
+                checked={addOnIds.includes(addOn.id)}
+                onChange={() => toggleAddOn(addOn.id)}
+              />
+              {addOn.name} — {formatPriceCents(addOn.priceCents)},{' '}
+              {formatDuration(addOn.minutes)}
+              {addOn.includedIn.includes(serviceId)
+                ? ' (already included in this service)'
+                : ''}
+            </label>
+          ))}
+        </fieldset>
+
+        <label>
+          Groomer
+          <select
+            value={groomerId}
+            onChange={(event) => setGroomerId(event.target.value)}
+          >
+            {GROOMERS.map((groomer) => {
+              const load = groomerDayLoad(appointments, date, groomer.id);
+              return (
+                <option key={groomer.id} value={groomer.id}>
+                  {groomer.name} — {formatDuration(load.remainingMinutes)} of{' '}
+                  {formatDuration(load.maxMinutes)} left on {date}
+                  {groomer.skills.includes(serviceId)
+                    ? ''
+                    : ' (does not do this service)'}
+                </option>
+              );
+            })}
+          </select>
+        </label>
+        <label>
+          Date
+          <input
+            type="date"
+            value={date}
+            onChange={(event) => setDate(event.target.value)}
+          />
+        </label>
+        <label>
+          Start time
+          <select
+            value={startTimeId}
+            onChange={(event) => setStartTimeId(event.target.value)}
+          >
+            {START_TIMES.map((entry) => (
+              <option key={entry.id} value={entry.id}>
+                {entry.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Notes
+          <input
+            value={notes}
+            onChange={(event) => setNotes(event.target.value)}
+            placeholder="Nervous, skin condition, style wanted..."
+          />
+        </label>
+
+        {quote ? (
+          <p>
+            Quote {formatPriceCents(quote.totalCents)} incl. GST (GST
+            component {formatPriceCents(gstIncludedCents(quote.totalCents))}),
+            takes about {formatDuration(quote.durationMinutes)}
+            {start
+              ? `, ready about ${minutesLabel(start.startMinutes + quote.durationMinutes)}`
+              : ''}
+            .
+            {quote.includedAddOnIds.length > 0
+              ? ' One add-on is already included in this service and will be refused.'
+              : ''}
+          </p>
+        ) : null}
+        <button type="submit">Book appointment</button>
+      </form>
+
+      {message ? <p role="status">{message}</p> : null}
+
+      {boardGroups(appointments).map((group) => (
+        <section key={group.status}>
+          <h3>
+            {group.label} ({group.appointments.length})
+          </h3>
+          {group.appointments.length === 0 ? (
+            <p>No dogs here yet.</p>
+          ) : (
+            <ul>
+              {group.appointments.map((appointment) => (
+                <li key={appointment.id}>
+                  <strong>{appointment.dogName}</strong> ({appointment.ownerName}
+                  ) — {appointment.serviceName},{' '}
+                  {DOG_SIZES.find((size) => size.id === appointment.dogSize)
+                    ?.label ?? appointment.dogSize}
+                  , with {appointment.groomerName}, {appointment.date}{' '}
+                  {minutesLabel(appointment.startMinutes)}–
+                  {minutesLabel(appointmentEndMinutes(appointment))}
+                  {appointment.addOns.length > 0 ? (
+                    <ul>
+                      {appointment.addOns.map((addOn) => (
+                        <li key={addOn.addOnId}>
+                          {addOn.name} ({formatPriceCents(addOn.priceCents)})
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
+                  {appointment.notes ? <p>Notes: {appointment.notes}</p> : null}
+                  Total {formatPriceCents(appointmentTotalCents(appointment))}{' '}
+                  incl. GST
+                  {canAdvance(appointment) ? (
+                    <button
+                      type="button"
+                      onClick={() => handleAdvance(appointment)}
+                    >
+                      {NEXT_STEP[appointment.status]}
+                    </button>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      ))}
+    </section>
+  );
+}

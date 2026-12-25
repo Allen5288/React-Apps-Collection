@@ -1,0 +1,138 @@
+# DogGroomingBoard — the grooming salon's appointment board
+
+A small appointment board for a neighbourhood dog grooming
+salon: an owner books a dog in for a service with a named
+groomer at a start time, and the board shows the dog moving
+through booked → checked in → grooming → ready → collected. A
+bigger dog costs more and takes longer, so size scales both the
+price and the time booked. One groomer grooms one dog at a
+time, and each groomer's day is capped in grooming minutes, not
+dog count. Prices are GST-inclusive AUD — the total shown is
+the total paid, with the GST component inside it stated for the
+receipt.
+
+Commit 1 of 5 (26 Dec 2026): the price list, dog sizes and
+groomers, the booking rules with named failure reasons, the
+board screen grouped by stage, and tests. The route is not
+wired into `src/App.js` yet and appointments live in component
+state only — both are day 2, so this commit can be reviewed as
+price list + rules + tests + screen on its own.
+
+## The five-day plan
+
+- **Day 1 (26 Dec 2026, this commit):** services and add-ons
+  (GST-inclusive prices), dog sizes that scale price and
+  duration, groomers with skills and a daily minutes cap,
+  booking rules with named failure reasons, totals + GST
+  component, status flow booked → checked in → grooming →
+  ready → collected, the board screen grouped by stage, tests.
+- **Day 2 (27 Dec 2026):** wire the route in `src/App.js` +
+  localStorage persistence, so a refresh mid-morning does not
+  wipe the board.
+- **Day 3 (28 Dec 2026):** reschedule or cancel an appointment
+  while it is still booked (a dog already checked in cannot be
+  moved) + attention flags for dogs whose start has passed
+  without check-in and dogs ready but not collected.
+- **Day 4 (29 Dec 2026):** demo seed appointments across every
+  status + board filters and search (status, date, groomer,
+  dog or owner name).
+- **Day 5 (30 Dec 2026):** day summary — appointments per
+  status, each groomer's booked minutes against their cap,
+  takings from collected appointments with demo appointments
+  split out, busiest groomer, uncollected count. Case finished.
+
+## What it does for the business
+
+Bookings stop living in a diary only one person can read. The
+board is visible to everyone: who is due in, who is on the
+table, who is ready and waiting — earliest appointment first
+within each stage, so the 8am bath is never buried under an
+afternoon clip. The quote is honest about size: a 35kg dog's
+full groom is priced and timed as the bigger job it is, before
+the owner is standing at the counter. A groomer cannot be
+promised to two dogs at once, cannot be booked for a service
+they do not do, and cannot have a day stacked past their
+minutes cap just because each individual booking looked small.
+Add-ons already included in a service are refused rather than
+charged twice, and a puppy intro is kept for puppies, so a
+grown dog is not squeezed into the gentle short groom. Every
+total is quoted from the same price list the board charges
+from, in GST-inclusive prices the owner recognises, and each
+booking snapshots its service and add-on prices, so a price
+change tomorrow never rewrites what someone was quoted today.
+
+## 2026-12-26 — Day 1: price list, booking rules, groomer caps, screen
+
+A grooming appointment is a promise against two clocks: the
+dog's, because a large double coat takes the time it takes, and
+the groomer's, because their day is finite. The board books
+from the price list in `services.js` — five services (bath &
+brush, full groom, de-shed, puppy intro, nail trim), four
+add-ons, four dog sizes, three groomers with different skills
+and daily caps, and six start times from 8am to 3pm with a 5pm
+close.
+
+`appointments.js` holds the rules as pure functions, so they
+are tested without rendering anything:
+
+- `quoteAppointment({ serviceId, dogSize, addOnIds })` prices a
+  combination: a size-sensitive service is scaled by the size
+  percentage and rounded to the nearest $5 (a medium full groom
+  is $105, not $106.25), add-ons are flat, and duration is the
+  base minutes plus the size's extra minutes plus add-on
+  minutes. A standalone nail trim is size-insensitive — same
+  price, same 15 minutes, every dog. The quote also names any
+  add-on the service already includes.
+- `createAppointment(input, existingAppointments, now)`
+  validates the owner and dog, date (a real calendar date, not
+  in the past), service, size, puppy age for a puppy intro
+  (3–6 months), add-ons (known, not already included), groomer
+  (known, qualified for the service), and start time (known,
+  not already passed today, finishing by the 5pm close —
+  finishing exactly on close is fine). Every refusal is a named
+  reason — `groomer_busy`, `groomer_day_full`,
+  `addon_included`, and so on — which the screen turns into a
+  sentence for the counter.
+- Overlap is per groomer per date: a new appointment may not
+  overlap an existing one for that groomer, back-to-back is
+  fine, and a collected dog still holds its time because it
+  used it. The daily cap counts booked grooming minutes
+  against each groomer's cap (420 minutes, 240 for part-time
+  Tom), so four large grooms fill a day the way eight nail
+  trims do not.
+- Money is integer cents. `appointmentTotalCents` recomputes
+  the total from the snapshot; `gstIncludedCents` reports the
+  GST already inside a GST-inclusive total (total ÷ 11,
+  rounded), shown for the receipt and never added on top.
+- `advanceAppointment` moves exactly one step along
+  booked → checked in → grooming → ready → collected — no
+  skipping the groom, no going backwards, and a collected dog
+  refuses by name.
+- `boardGroups` groups appointments by status in flow order,
+  earliest first within a group (date, then start time, then
+  dog name), returning empty groups so every stage is visible.
+
+The screen (`DogGroomingBoard.jsx`) holds no rules itself: a
+form (owner, dog and size, service with its description, puppy
+age when relevant, add-on checkboxes that flag ones already
+included, a groomer picker showing minutes left for the chosen
+date and who does not do the chosen service, date, start time,
+notes, and a live GST-inclusive quote with duration and ready
+time), then the board grouped by stage with a next-step button
+per dog.
+
+### Honest limits (day 1)
+
+- Appointments are component-state only and the route is not
+  wired yet (day 2), so this screen is not reachable in the
+  running app from this commit alone.
+- Duration is an estimate from size and service; a matted or
+  nervous dog can still run long, and the board does not
+  re-plan the rest of the day around it. The de-matting add-on
+  is how extra time is booked honestly up front.
+- No payment, no owner notification, no reschedule/cancel yet
+  (day 3), and no check that a date is a trading day — a Sunday
+  booking is accepted if the groomer has room.
+- Size is owner-declared by weight band; the board does not
+  weigh the dog, and a dog booked as medium that arrives large
+  is a counter conversation, not a rule.
