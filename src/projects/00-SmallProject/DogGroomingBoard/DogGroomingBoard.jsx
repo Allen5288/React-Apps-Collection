@@ -17,12 +17,12 @@
 // A bigger dog costs more and takes longer; the quote shows
 // both before the booking is taken.
 //
-// Day 1 scope, stated plainly: appointments live in component
-// state only, so a refresh clears the board, and the screen is
-// not yet wired into src/App.js. Routing and localStorage
-// persistence are day 2 (see README) — this commit lands the
-// price list, the rules, the tests and the screen they drive.
-import { useState } from 'react';
+// Day 2: the route is wired in src/App.js (/dogGroomingBoard)
+// and appointments persist in localStorage via storage.js, so a
+// refresh mid-morning does not wipe the board. A failed save
+// (storage full or blocked) keeps the appointment on screen and
+// warns that it is not saved, instead of losing it silently.
+import { useEffect, useRef, useState } from 'react';
 import {
   ADD_ONS,
   DOG_SIZES,
@@ -48,6 +48,7 @@ import {
   quoteAppointment,
   STATUS_LABELS,
 } from './appointments.js';
+import { loadAppointments, saveAppointments } from './storage.js';
 
 const REASON_MESSAGES = {
   missing_owner: 'Add the owner name first.',
@@ -97,8 +98,22 @@ export default function DogGroomingBoard() {
   const [date, setDate] = useState(() => localDateString(new Date()));
   const [startTimeId, setStartTimeId] = useState(START_TIMES[1].id);
   const [notes, setNotes] = useState('');
-  const [appointments, setAppointments] = useState([]);
+  const [appointments, setAppointments] = useState(() =>
+    loadAppointments(window.localStorage),
+  );
   const [message, setMessage] = useState('');
+  const [saveFailed, setSaveFailed] = useState(false);
+  // Skip the first save: the board just loaded from storage, and
+  // writing it straight back would overwrite a corrupt entry
+  // before anyone could inspect it (see storage.js).
+  const firstRender = useRef(true);
+  useEffect(() => {
+    if (firstRender.current) {
+      firstRender.current = false;
+      return;
+    }
+    setSaveFailed(!saveAppointments(window.localStorage, appointments));
+  }, [appointments]);
 
   // Live quote from the same rules createAppointment snapshots.
   const quote = quoteAppointment({ serviceId, dogSize, addOnIds });
@@ -327,6 +342,13 @@ export default function DogGroomingBoard() {
       </form>
 
       {message ? <p role="status">{message}</p> : null}
+      {saveFailed ? (
+        <p role="alert">
+          This browser could not save the board (storage full or blocked).
+          Appointments stay on screen, but a refresh will lose the latest
+          changes.
+        </p>
+      ) : null}
 
       {boardGroups(appointments).map((group) => (
         <section key={group.status}>

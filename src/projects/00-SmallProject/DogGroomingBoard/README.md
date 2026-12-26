@@ -11,22 +11,22 @@ dog count. Prices are GST-inclusive AUD — the total shown is
 the total paid, with the GST component inside it stated for the
 receipt.
 
-Commit 1 of 5 (26 Dec 2026): the price list, dog sizes and
-groomers, the booking rules with named failure reasons, the
-board screen grouped by stage, and tests. The route is not
-wired into `src/App.js` yet and appointments live in component
-state only — both are day 2, so this commit can be reviewed as
-price list + rules + tests + screen on its own.
+Commit 2 of 5 (27 Dec 2026): the route is wired in
+`src/App.js` (`/dogGroomingBoard`) and appointments persist in
+localStorage, so a refresh mid-morning does not wipe the board.
+Day 1 landed the price list, dog sizes and groomers, the
+booking rules with named failure reasons, the board screen
+grouped by stage, and tests.
 
 ## The five-day plan
 
-- **Day 1 (26 Dec 2026, this commit):** services and add-ons
+- **Day 1 (26 Dec 2026):** services and add-ons
   (GST-inclusive prices), dog sizes that scale price and
   duration, groomers with skills and a daily minutes cap,
   booking rules with named failure reasons, totals + GST
   component, status flow booked → checked in → grooming →
   ready → collected, the board screen grouped by stage, tests.
-- **Day 2 (27 Dec 2026):** wire the route in `src/App.js` +
+- **Day 2 (27 Dec 2026, this commit):** wire the route in `src/App.js` +
   localStorage persistence, so a refresh mid-morning does not
   wipe the board.
 - **Day 3 (28 Dec 2026):** reschedule or cancel an appointment
@@ -136,3 +136,55 @@ per dog.
 - Size is owner-declared by weight band; the board does not
   weigh the dog, and a dog booked as medium that arrives large
   is a counter conversation, not a rule.
+
+## 2026-12-27 — Day 2: route + localStorage persistence
+
+The board is reachable at `/dogGroomingBoard` (one import and
+one route in `src/App.js`, matching the earlier boards'
+camelCase routes), and appointments now survive a refresh.
+
+`storage.js` keeps appointments under one versioned key
+(`dog-grooming-board-v1`), following the BakeryPreorderBoard
+pattern: the functions take the storage object as an argument,
+so they are tested with `node --test` and no DOM.
+
+- Corrupt JSON loads as an empty board, never a crash, and
+  loading never writes — the broken entry stays in place to
+  inspect instead of being silently overwritten. The screen
+  also skips its first save for the same reason: writing the
+  just-loaded board straight back would destroy that evidence.
+- Only well-formed appointments are kept: owner and dog, a dog
+  size, service, groomer and start time the price list knows, a
+  real calendar date, a status in the flow, and the booking
+  snapshot (service name and integer-cent price, add-on lines
+  with no duplicates, start and duration minutes that agree
+  with the start time and finish by the 5pm close). The overlap
+  and groomer-minute cap rules trust those minutes, so a stored
+  appointment whose minutes disagree with its start time is
+  dropped rather than allowed to corrupt the day's load.
+  Duplicate ids keep the first — two appointments with one id
+  would advance together. An appointment `createAppointment`
+  made always passes, so a real booking is never dropped.
+- A failed save (storage full, or blocked in private mode)
+  returns false instead of throwing; the appointment stays on
+  screen and the board warns it is not saved, so a refresh
+  losing it is never a surprise.
+- `hasStoredAppointments` tells "nothing stored yet" apart from
+  "an empty board was stored", so the day-4 demo seed can load
+  only on a first visit. A corrupt or unreadable entry counts
+  as stored: unknown is not empty, and seeding must never paper
+  over it.
+
+### Honest limits (day 2)
+
+- localStorage is per browser, per device: the board does not
+  sync between the counter computer and a phone, and clearing
+  site data clears the appointments. It is persistence against
+  a refresh, not a booking system of record.
+- Stored appointments are validated against today's price list
+  ids; renaming a service, groomer or start-time id in
+  `services.js` would drop stored appointments that use the old
+  id on next load. Prices themselves are snapshotted, so a
+  price change is safe — only an id rename is not.
+- Still no reschedule/cancel or attention flags (day 3), no
+  demo seed or filters (day 4), and no day summary (day 5).
