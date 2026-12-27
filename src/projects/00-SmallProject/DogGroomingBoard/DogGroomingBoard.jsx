@@ -22,6 +22,14 @@
 // refresh mid-morning does not wipe the board. A failed save
 // (storage full or blocked) keeps the appointment on screen and
 // warns that it is not saved, instead of losing it silently.
+//
+// Day 3: a still-booked appointment can be rescheduled (date,
+// start time, groomer) or cancelled from the board; once a dog
+// is checked in those buttons go away. Dogs needing the counter
+// are flagged in place — start time passed without check-in, or
+// ready past the expected finish but not collected — with a
+// count at the top of the board. The flags are worked out from
+// the clock on each render, never stored.
 import { useEffect, useRef, useState } from 'react';
 import {
   ADD_ONS,
@@ -36,8 +44,12 @@ import {
   advanceAppointment,
   appointmentEndMinutes,
   appointmentTotalCents,
+  attentionAppointments,
+  attentionFlags,
   boardGroups,
+  cancelAppointment,
   canAdvance,
+  canRescheduleOrCancel,
   createAppointment,
   formatDuration,
   formatPriceCents,
@@ -46,6 +58,7 @@ import {
   localDateString,
   minutesLabel,
   quoteAppointment,
+  rescheduleAppointment,
   STATUS_LABELS,
 } from './appointments.js';
 import { loadAppointments, saveAppointments } from './storage.js';
@@ -78,6 +91,16 @@ const REASON_MESSAGES = {
   groomer_day_full:
     "That groomer's day is full — their booked grooming minutes are at the cap. Offer another groomer or another day.",
   already_collected: 'That dog has already been collected.',
+  not_found: 'That appointment is no longer on the board.',
+  not_booked:
+    'That dog has already been checked in, so the appointment can no longer be moved or cancelled.',
+};
+
+const FLAG_MESSAGES = {
+  start_passed: (flag) =>
+    `Needs attention: start time passed ${formatDuration(flag.minutesLate)} ago without check-in.`,
+  ready_not_collected: (flag) =>
+    `Needs attention: ready and waiting ${formatDuration(flag.minutesWaiting)} past the expected finish — the owner may need a call.`,
 };
 
 const NEXT_STEP = {
@@ -103,6 +126,12 @@ export default function DogGroomingBoard() {
   );
   const [message, setMessage] = useState('');
   const [saveFailed, setSaveFailed] = useState(false);
+  // The appointment being rescheduled, with its draft diary slot.
+  // Only one at a time: the counter moves one dog, then the next.
+  const [editingId, setEditingId] = useState(null);
+  const [editDate, setEditDate] = useState('');
+  const [editStartTimeId, setEditStartTimeId] = useState('');
+  const [editGroomerId, setEditGroomerId] = useState('');
   // Skip the first save: the board just loaded from storage, and
   // writing it straight back would overwrite a corrupt entry
   // before anyone could inspect it (see storage.js).
@@ -166,6 +195,66 @@ export default function DogGroomingBoard() {
         `${minutesLabel(appointmentEndMinutes(result.appointment))}: ` +
         `${formatPriceCents(appointmentTotalCents(result.appointment))} ` +
         `(incl. GST).`,
+    );
+  }
+
+  function handleCancel(appointment) {
+    if (
+      !window.confirm(
+        `Cancel ${appointment.dogName}'s appointment on ${appointment.date} ` +
+          `at ${minutesLabel(appointment.startMinutes)}? ` +
+          'This frees the groomer for another dog.',
+      )
+    ) {
+      return;
+    }
+    const result = cancelAppointment(appointments, appointment.id);
+    if (!result.ok) {
+      setMessage(
+        REASON_MESSAGES[result.reason] ?? 'That appointment cannot be cancelled.',
+      );
+      return;
+    }
+    setAppointments(result.appointments);
+    if (editingId === appointment.id) setEditingId(null);
+    setMessage(
+      `Cancelled ${appointment.dogName} (${appointment.ownerName}) on ` +
+        `${appointment.date} at ${minutesLabel(appointment.startMinutes)}.`,
+    );
+  }
+
+  function startReschedule(appointment) {
+    setEditingId(appointment.id);
+    setEditDate(appointment.date);
+    setEditStartTimeId(appointment.startTimeId);
+    setEditGroomerId(appointment.groomerId);
+  }
+
+  function handleReschedule(event, appointment) {
+    event.preventDefault();
+    const result = rescheduleAppointment(
+      appointment,
+      { date: editDate, startTimeId: editStartTimeId, groomerId: editGroomerId },
+      appointments,
+    );
+    if (!result.ok) {
+      setMessage(
+        REASON_MESSAGES[result.reason] ?? 'That move was refused.',
+      );
+      return;
+    }
+    setAppointments((current) =>
+      current.map((entry) =>
+        entry.id === appointment.id ? result.appointment : entry,
+      ),
+    );
+    setEditingId(null);
+    setMessage(
+      `Moved ${result.appointment.dogName} to ${result.appointment.date} ` +
+        `at ${minutesLabel(result.appointment.startMinutes)} with ` +
+        `${result.appointment.groomerName}, ready about ` +
+        `${minutesLabel(appointmentEndMinutes(result.appointment))}. ` +
+        'The quoted price is unchanged.',
     );
   }
 
@@ -350,6 +439,20 @@ export default function DogGroomingBoard() {
         </p>
       ) : null}
 
+      {(() => {
+        const needing = attentionAppointments(appointments, new Date());
+        return needing.length > 0 ? (
+          <p role="alert">
+            {needing.length} dog{needing.length === 1 ? '' : 's'} need
+            {needing.length === 1 ? 's' : ''} attention:{' '}
+            {needing
+              .map((entry) => entry.appointment.dogName)
+              .join(', ')}
+            . They are flagged on the board below.
+          </p>
+        ) : null;
+      })()}
+
       {boardGroups(appointments).map((group) => (
         <section key={group.status}>
           <h3>
@@ -380,6 +483,11 @@ export default function DogGroomingBoard() {
                   {appointment.notes ? <p>Notes: {appointment.notes}</p> : null}
                   Total {formatPriceCents(appointmentTotalCents(appointment))}{' '}
                   incl. GST
+                  {attentionFlags(appointment, new Date()).map((flag) => (
+                    <p key={flag.kind} role="alert">
+                      <strong>{FLAG_MESSAGES[flag.kind](flag)}</strong>
+                    </p>
+                  ))}
                   {canAdvance(appointment) ? (
                     <button
                       type="button"
@@ -387,6 +495,78 @@ export default function DogGroomingBoard() {
                     >
                       {NEXT_STEP[appointment.status]}
                     </button>
+                  ) : null}
+                  {canRescheduleOrCancel(appointment) ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => startReschedule(appointment)}
+                      >
+                        Reschedule
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleCancel(appointment)}
+                      >
+                        Cancel appointment
+                      </button>
+                    </>
+                  ) : null}
+                  {editingId === appointment.id ? (
+                    <form
+                      onSubmit={(event) =>
+                        handleReschedule(event, appointment)
+                      }
+                    >
+                      <label>
+                        New date
+                        <input
+                          type="date"
+                          value={editDate}
+                          onChange={(event) => setEditDate(event.target.value)}
+                        />
+                      </label>
+                      <label>
+                        New start time
+                        <select
+                          value={editStartTimeId}
+                          onChange={(event) =>
+                            setEditStartTimeId(event.target.value)
+                          }
+                        >
+                          {START_TIMES.map((entry) => (
+                            <option key={entry.id} value={entry.id}>
+                              {entry.label}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label>
+                        Groomer
+                        <select
+                          value={editGroomerId}
+                          onChange={(event) =>
+                            setEditGroomerId(event.target.value)
+                          }
+                        >
+                          {GROOMERS.map((groomer) => (
+                            <option key={groomer.id} value={groomer.id}>
+                              {groomer.name}
+                              {groomer.skills.includes(appointment.serviceId)
+                                ? ''
+                                : ' (does not do this service)'}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <button type="submit">Save new time</button>
+                      <button
+                        type="button"
+                        onClick={() => setEditingId(null)}
+                      >
+                        Keep original time
+                      </button>
+                    </form>
                   ) : null}
                 </li>
               ))}

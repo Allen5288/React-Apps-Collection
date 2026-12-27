@@ -11,12 +11,14 @@ dog count. Prices are GST-inclusive AUD — the total shown is
 the total paid, with the GST component inside it stated for the
 receipt.
 
-Commit 2 of 5 (27 Dec 2026): the route is wired in
-`src/App.js` (`/dogGroomingBoard`) and appointments persist in
-localStorage, so a refresh mid-morning does not wipe the board.
-Day 1 landed the price list, dog sizes and groomers, the
-booking rules with named failure reasons, the board screen
-grouped by stage, and tests.
+Commit 3 of 5 (28 Dec 2026): a still-booked appointment can be
+rescheduled or cancelled from the board, and dogs needing the
+counter are flagged — start time passed without check-in, or
+ready past the expected finish but not collected. Day 2 wired
+the route in `src/App.js` (`/dogGroomingBoard`) and persisted
+appointments in localStorage; day 1 landed the price list, dog
+sizes and groomers, the booking rules with named failure
+reasons, the board screen grouped by stage, and tests.
 
 ## The five-day plan
 
@@ -26,10 +28,10 @@ grouped by stage, and tests.
   booking rules with named failure reasons, totals + GST
   component, status flow booked → checked in → grooming →
   ready → collected, the board screen grouped by stage, tests.
-- **Day 2 (27 Dec 2026, this commit):** wire the route in `src/App.js` +
+- **Day 2 (27 Dec 2026):** wire the route in `src/App.js` +
   localStorage persistence, so a refresh mid-morning does not
   wipe the board.
-- **Day 3 (28 Dec 2026):** reschedule or cancel an appointment
+- **Day 3 (28 Dec 2026, this commit):** reschedule or cancel an appointment
   while it is still booked (a dog already checked in cannot be
   moved) + attention flags for dogs whose start has passed
   without check-in and dogs ready but not collected.
@@ -60,6 +62,12 @@ total is quoted from the same price list the board charges
 from, in GST-inclusive prices the owner recognises, and each
 booking snapshots its service and add-on prices, so a price
 change tomorrow never rewrites what someone was quoted today.
+Plans change, so a booking that has not started can be moved or
+cancelled from the board and the groomer's time is freed for
+another dog straight away; and the board itself points at the
+two dogs who need a person rather than a stage — one whose
+start has passed with no check-in, and one ready and waiting
+past the time the owner was told.
 
 ## 2026-12-26 — Day 1: price list, booking rules, groomer caps, screen
 
@@ -188,3 +196,73 @@ so they are tested with `node --test` and no DOM.
   price change is safe — only an id rename is not.
 - Still no reschedule/cancel or attention flags (day 3), no
   demo seed or filters (day 4), and no day summary (day 5).
+
+## 2026-12-28 — Day 3: reschedule/cancel while booked + attention flags
+
+Owners ring up: the dog is sick, work ran late, can we move to
+Thursday. Until today the board could only take bookings and
+move dogs along stages, so a changed plan meant a wrong diary.
+Now a still-booked appointment carries Reschedule and Cancel
+buttons; once a dog is checked in the buttons go away, because
+the dog is in the salon and the appointment is no longer a diary
+entry to shuffle.
+
+The rules stay in `appointments.js` as pure functions:
+
+- `cancelAppointment(appointments, id)` removes a still-booked
+  appointment from the board and returns the new board. There
+  is no "cancelled" status: a cancelled dog needs no stage and
+  no takings, and removing it is what frees the groomer's
+  overlap slot and daily minutes for another dog, since both
+  rules count every appointment on the board. A checked-in (or
+  later) dog is refused by name (`not_booked`), as is an unknown
+  id (`not_found`). The screen asks for confirmation first, with
+  the dog, date and time in the question.
+- `rescheduleAppointment(appointment, changes, existing, now)`
+  moves the date, start time and/or groomer — any field left out
+  keeps its current value. It is a diary move, not a re-quote:
+  the dog, service, add-ons, duration and the snapshotted prices
+  are carried over untouched, so a price-list change since
+  booking never reprices the owner. Every diary rule is
+  re-checked against the new slot with the same named reasons
+  as a fresh booking — real date not in the past, start not
+  already passed today, groomer qualified for the service,
+  finishing by the 5pm close, no overlap for that groomer, and
+  the daily minutes cap. The appointment itself is excluded
+  from the overlap and cap checks, so saving without changing
+  anything, or moving within its own old slot, is not refused
+  for clashing with itself.
+- `attentionFlags(appointment, now)` flags the two dogs who
+  need the counter: `start_passed` (still booked, start time
+  gone by without check-in, with minutes late) and
+  `ready_not_collected` (marked ready and the expected finish
+  has passed without collection, with minutes waiting). A dog
+  readied early, before its expected finish, is not flagged yet
+  — the owner was told the later time, and there is no ready-at
+  timestamp, so the expected finish is the honest clock
+  available. Flags are derived from the clock on each render
+  and never stored, so checking a late dog in clears its flag
+  with nothing to tidy up by hand.
+  `attentionAppointments(appointments, now)` collects every
+  flagged dog earliest first; the screen shows the count and
+  names at the top of the board and the flag in place on each
+  dog's card.
+
+### Honest limits (day 3)
+
+- Cancelling deletes the appointment outright: no cancellation
+  history, no no-show record, and no undo beyond booking again.
+  A salon that wants to spot repeat no-shows needs that record
+  kept somewhere, which this board does not do.
+- Reschedule moves the diary slot only — changing the service,
+  size or add-ons still means cancel and rebook, which re-quotes
+  at today's prices. That is deliberate, but it is a limit.
+- The ready flag works from the expected finish, not from when
+  the dog was actually marked ready, so a dog readied an hour
+  early and collected on time was never flagged, and one readied
+  late is flagged from the expected time, not the real one.
+- Flags refresh when the board re-renders, not on a timer: a
+  board left open untouched will not flag a dog the minute its
+  start passes until something on screen changes.
+- Still no demo seed or filters (day 4) and no day summary
+  (day 5).

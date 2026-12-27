@@ -24,7 +24,10 @@
 // collected. advanceAppointment moves exactly one step and
 // refuses at the end of the flow; there is no skipping (a dog
 // cannot be ready before it has been groomed) and no going
-// backwards.
+// backwards. Day 3 adds reschedule / cancel while still booked
+// (a checked-in dog cannot be moved) and clock-derived attention
+// flags for a start passed without check-in and a ready dog not
+// yet collected.
 import {
   CLOSE_MINUTES,
   getAddOn,
@@ -324,4 +327,175 @@ export function boardGroups(appointments) {
           a.dogName.localeCompare(b.dogName),
       ),
   }));
+}
+
+// Day 3: reschedule / cancel while still booked, plus attention
+// flags. Once a dog is checked in it is physically in the salon,
+// so its appointment can no longer be moved or cancelled from the
+// board — the counter deals with the dog in front of them, not
+// the diary entry.
+export function canRescheduleOrCancel(appointment) {
+  return appointment?.status === 'booked';
+}
+
+// Cancel a still-booked appointment: it leaves the board entirely,
+// which frees the groomer's overlap slot and daily minutes for
+// another dog (both rules count every appointment on the board).
+// There is no "cancelled" status to keep, because a cancelled dog
+// needs no stage on the board and no takings. Returns the new
+// board; the input array is never mutated.
+export function cancelAppointment(appointments, appointmentId) {
+  const appointment = appointments.find((entry) => entry.id === appointmentId);
+  if (!appointment) return { ok: false, reason: 'not_found' };
+  if (!canRescheduleOrCancel(appointment)) {
+    return { ok: false, reason: 'not_booked' };
+  }
+  return {
+    ok: true,
+    appointment,
+    appointments: appointments.filter((entry) => entry.id !== appointmentId),
+  };
+}
+
+// Move a still-booked appointment to a new date, start time
+// and/or groomer (any field left out keeps its current value).
+// The dog, service, add-ons and quoted snapshot do not change —
+// rescheduling is a diary move, not a re-quote, so a price-list
+// change since booking never reprices the owner. Every diary
+// rule is re-checked against the new slot exactly as
+// createAppointment checks a fresh booking: real date not in the
+// past, start not already passed today, groomer qualified for
+// the service, finishing by the 5pm close, no overlap for that
+// groomer, and the groomer's daily minutes cap. The appointment
+// itself is excluded from the overlap and cap checks, so moving
+// within its own old slot (or saving without changing anything)
+// is not refused for clashing with itself.
+export function rescheduleAppointment(
+  appointment,
+  changes = {},
+  existingAppointments = [],
+  now = new Date(),
+) {
+  if (!appointment) return { ok: false, reason: 'not_found' };
+  if (!canRescheduleOrCancel(appointment)) {
+    return { ok: false, reason: 'not_booked' };
+  }
+
+  const date = changes.date ?? appointment.date;
+  if (!isRealDate(date)) return { ok: false, reason: 'invalid_date' };
+  if (date < localDateString(now)) return { ok: false, reason: 'date_in_past' };
+
+  const groomer = getGroomer(changes.groomerId ?? appointment.groomerId);
+  if (!groomer) return { ok: false, reason: 'unknown_groomer' };
+  if (!groomer.skills.includes(appointment.serviceId)) {
+    return { ok: false, reason: 'groomer_not_qualified' };
+  }
+
+  const start = getStartTime(changes.startTimeId ?? appointment.startTimeId);
+  if (!start) return { ok: false, reason: 'unknown_start_time' };
+  if (
+    date === localDateString(now) &&
+    now.getHours() * 60 + now.getMinutes() >= start.startMinutes
+  ) {
+    return { ok: false, reason: 'start_passed' };
+  }
+
+  const endMinutes = start.startMinutes + appointment.durationMinutes;
+  if (endMinutes > CLOSE_MINUTES) {
+    return { ok: false, reason: 'finishes_after_close' };
+  }
+
+  const others = existingAppointments.filter(
+    (entry) => entry.id !== appointment.id,
+  );
+  const overlaps = others.some(
+    (entry) =>
+      entry.date === date &&
+      entry.groomerId === groomer.id &&
+      start.startMinutes < appointmentEndMinutes(entry) &&
+      entry.startMinutes < endMinutes,
+  );
+  if (overlaps) return { ok: false, reason: 'groomer_busy' };
+
+  const load = groomerDayLoad(others, date, groomer.id);
+  if (appointment.durationMinutes > load.remainingMinutes) {
+    return { ok: false, reason: 'groomer_day_full' };
+  }
+
+  return {
+    ok: true,
+    appointment: {
+      ...appointment,
+      date,
+      groomerId: groomer.id,
+      groomerName: groomer.name,
+      startTimeId: start.id,
+      startMinutes: start.startMinutes,
+    },
+  };
+}
+
+// Minutes from a date + minutes-after-midnight to `now`, positive
+// when that moment has passed. Built from local parts so a
+// daylight-saving change does not shift the flag by an hour.
+function minutesPast(date, minutes, now) {
+  const [year, month, day] = date.split('-').map(Number);
+  const moment = new Date(year, month - 1, day, 0, minutes);
+  return Math.floor((now - moment) / 60000);
+}
+
+// Attention flags for one appointment at `now` (injectable for
+// tests). Two dogs need the counter, not just the board:
+// - start_passed: still booked but the start time has gone by
+//   without check-in — the owner may be running late or may have
+//   forgotten, and the groomer's slot is sitting idle.
+// - ready_not_collected: marked ready and the expected finish
+//   time has passed without collection, so the dog is waiting in
+//   a crate and the owner may need a call. A dog readied early,
+//   before its expected finish, is not flagged yet — the owner
+//   was told the later time. There is no ready-at timestamp, so
+//   the expected finish is the honest clock available.
+// Flags are derived from the clock, never stored: an appointment
+// flagged at 9:20 stops being flagged the moment it is checked
+// in, with nothing to clear by hand.
+export function attentionFlags(appointment, now = new Date()) {
+  if (!appointment || !isRealDate(appointment.date ?? '')) return [];
+  const flags = [];
+  if (appointment.status === 'booked') {
+    const minutesLate = minutesPast(
+      appointment.date,
+      appointment.startMinutes,
+      now,
+    );
+    if (minutesLate > 0) flags.push({ kind: 'start_passed', minutesLate });
+  }
+  if (appointment.status === 'ready') {
+    const minutesWaiting = minutesPast(
+      appointment.date,
+      appointmentEndMinutes(appointment),
+      now,
+    );
+    if (minutesWaiting > 0) {
+      flags.push({ kind: 'ready_not_collected', minutesWaiting });
+    }
+  }
+  return flags;
+}
+
+// Every appointment needing attention at `now`, earliest first
+// (date, then start time, then dog name — the board's order), so
+// the counter works the oldest problem first.
+export function attentionAppointments(appointments, now = new Date()) {
+  return appointments
+    .map((appointment) => ({
+      appointment,
+      flags: attentionFlags(appointment, now),
+    }))
+    .filter((entry) => entry.flags.length > 0)
+    .sort(
+      (a, b) =>
+        a.appointment.date.localeCompare(b.appointment.date) ||
+        a.appointment.startMinutes - b.appointment.startMinutes ||
+        a.appointment.dogName.localeCompare(b.appointment.dogName),
+    );
 }
