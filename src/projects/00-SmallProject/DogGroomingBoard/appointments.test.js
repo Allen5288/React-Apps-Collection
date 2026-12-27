@@ -1,9 +1,13 @@
 // appointments.test.js — node --test tests for the booking rules.
-// Run from this folder: node --test appointments.test.js
+// Run from this folder: node --test appointments.test.js storage.test.js
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   advanceAppointment,
+  attentionAppointments,
+  attentionFlags,
+  cancelAppointment,
+  canRescheduleOrCancel,
   appointmentEndMinutes,
   appointmentTotalCents,
   boardGroups,
@@ -14,6 +18,7 @@ import {
   gstIncludedCents,
   minutesLabel,
   quoteAppointment,
+  rescheduleAppointment,
   STATUS_FLOW,
 } from './appointments.js';
 
@@ -368,4 +373,200 @@ test('duration and clock labels read the way the counter says them', () => {
   assert.equal(minutesLabel(8 * 60), '8:00am');
   assert.equal(minutesLabel(12 * 60), '12:00pm');
   assert.equal(minutesLabel(17 * 60), '5:00pm');
+});
+
+test('cancel removes a still-booked appointment and frees the slot', () => {
+  const first = book({ id: 'a1' });
+  const other = book({ id: 'a2', dogName: 'Milo', groomerId: 'priya' }, [first]);
+  const board = [first, other];
+
+  const result = cancelAppointment(board, 'a1');
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.appointments, [other]);
+  // The groomer's minutes and overlap slot are free again: the
+  // same booking that clashed before now fits.
+  assert.equal(
+    createAppointment(validInput({ id: 'a3' }), board, NOW).reason,
+    'groomer_busy',
+  );
+  assert.equal(
+    createAppointment(validInput({ id: 'a3' }), result.appointments, NOW).ok,
+    true,
+  );
+  // Input board is untouched.
+  assert.equal(board.length, 2);
+});
+
+test('cancel refuses once checked in, and for an unknown id', () => {
+  for (const status of STATUS_FLOW.slice(1)) {
+    const appointment = { ...book({ id: 'a1' }), status };
+    assert.equal(canRescheduleOrCancel(appointment), false);
+    assert.deepEqual(cancelAppointment([appointment], 'a1'), {
+      ok: false,
+      reason: 'not_booked',
+    });
+  }
+  assert.equal(canRescheduleOrCancel(book()), true);
+  assert.deepEqual(cancelAppointment([], 'nope'), {
+    ok: false,
+    reason: 'not_found',
+  });
+});
+
+test('reschedule moves date, start and groomer, keeping the quote snapshot', () => {
+  const appointment = book({ id: 'a1', addOnIds: ['teeth-clean'] });
+  const result = rescheduleAppointment(
+    appointment,
+    { date: '2026-12-29', startTimeId: 'start-1330', groomerId: 'priya' },
+    [appointment],
+    NOW,
+  );
+  assert.equal(result.ok, true);
+  assert.equal(result.appointment.date, '2026-12-29');
+  assert.equal(result.appointment.startMinutes, 13 * 60 + 30);
+  assert.equal(result.appointment.groomerName, 'Priya');
+  // Same dog, same service, same quoted money and duration.
+  assert.equal(result.appointment.id, 'a1');
+  assert.equal(result.appointment.status, 'booked');
+  assert.equal(appointmentTotalCents(result.appointment), 12000);
+  assert.equal(result.appointment.durationMinutes, appointment.durationMinutes);
+  assert.deepEqual(result.appointment.addOns, appointment.addOns);
+  // Original is not mutated.
+  assert.equal(appointment.date, MONDAY);
+});
+
+test('reschedule with no changes, or within its own slot, is not a self-clash', () => {
+  const appointment = book({ id: 'a1' });
+  const same = rescheduleAppointment(appointment, {}, [appointment], NOW);
+  assert.equal(same.ok, true);
+  assert.equal(same.appointment.date, MONDAY);
+  assert.equal(same.appointment.startTimeId, 'start-0900');
+});
+
+test('reschedule refuses once checked in', () => {
+  const appointment = { ...book({ id: 'a1' }), status: 'checked-in' };
+  assert.deepEqual(
+    rescheduleAppointment(appointment, { date: '2026-12-29' }, [appointment], NOW),
+    { ok: false, reason: 'not_booked' },
+  );
+  assert.deepEqual(rescheduleAppointment(null, {}, [], NOW), {
+    ok: false,
+    reason: 'not_found',
+  });
+});
+
+test('reschedule re-checks date, start, groomer skill and close', () => {
+  const appointment = book({ id: 'a1', addOnIds: ['teeth-clean'] }); // 130m
+  const move = (changes, now = NOW) =>
+    rescheduleAppointment(appointment, changes, [appointment], now).reason;
+  assert.equal(move({ date: '2026-02-31' }), 'invalid_date');
+  assert.equal(move({ date: '2026-12-25' }), 'date_in_past');
+  assert.equal(
+    move({ date: TODAY, startTimeId: 'start-0800' }, new Date(2026, 11, 26, 8, 30)),
+    'start_passed',
+  );
+  assert.equal(move({ groomerId: 'nobody' }), 'unknown_groomer');
+  // Tom does not do full grooms.
+  assert.equal(move({ groomerId: 'tom' }), 'groomer_not_qualified');
+  assert.equal(move({ startTimeId: 'start-1600' }), 'unknown_start_time');
+  // 3pm + 130m runs past the 5pm close.
+  assert.equal(move({ startTimeId: 'start-1500' }), 'finishes_after_close');
+});
+
+test('reschedule re-checks overlap and the daily minutes cap', () => {
+  const mine = book({ id: 'a1' }); // Jess, Mon 9am, 120m
+  const clash = book(
+    { id: 'a2', dogName: 'Milo', startTimeId: 'start-1200' },
+    [mine],
+  );
+  assert.equal(
+    rescheduleAppointment(mine, { startTimeId: 'start-1200' }, [mine, clash], NOW)
+      .reason,
+    'groomer_busy',
+  );
+  // Back-to-back with the other dog is fine.
+  assert.equal(
+    rescheduleAppointment(mine, { startTimeId: 'start-1030' }, [mine, clash], NOW)
+      .ok,
+    false, // 10:30 + 120m overlaps the 12:00 dog
+  );
+
+  // Fill Tom's 240m cap on Monday with bath & brush dogs, then
+  // try to move a 75m large bath onto his day without overlap.
+  const tomDogs = [
+    book({ id: 't1', dogName: 'A', serviceId: 'bath-brush', dogSize: 'large', groomerId: 'tom', startTimeId: 'start-0800' }),
+    book({ id: 't2', dogName: 'B', serviceId: 'bath-brush', dogSize: 'large', groomerId: 'tom', startTimeId: 'start-1030' }),
+    book({ id: 't3', dogName: 'C', serviceId: 'bath-brush', dogSize: 'small', groomerId: 'tom', startTimeId: 'start-1200' }),
+  ]; // 75 + 75 + 45 = 195m, 45m left
+  const mover = book(
+    { id: 'a3', dogName: 'Rex', serviceId: 'bath-brush', dogSize: 'large', groomerId: 'jess', date: '2026-12-29' },
+    tomDogs,
+  ); // 75m, more than Tom has left
+  assert.equal(
+    rescheduleAppointment(
+      mover,
+      { date: MONDAY, startTimeId: 'start-1500', groomerId: 'tom' },
+      [...tomDogs, mover],
+      NOW,
+    ).reason,
+    'groomer_day_full',
+  );
+});
+
+test('attention flag: booked start passed without check-in', () => {
+  const appointment = book({ date: TODAY, startTimeId: 'start-0900' });
+  assert.deepEqual(attentionFlags(appointment, new Date(2026, 11, 26, 8, 59)), []);
+  assert.deepEqual(attentionFlags(appointment, new Date(2026, 11, 26, 9, 0)), []);
+  assert.deepEqual(attentionFlags(appointment, new Date(2026, 11, 26, 9, 35)), [
+    { kind: 'start_passed', minutesLate: 35 },
+  ]);
+  // Yesterday's no-show is still flagged, a day late.
+  assert.deepEqual(attentionFlags(appointment, new Date(2026, 11, 27, 9, 0)), [
+    { kind: 'start_passed', minutesLate: 24 * 60 },
+  ]);
+  // Checked in: the flag clears itself, nothing stored to clear.
+  assert.deepEqual(
+    attentionFlags({ ...appointment, status: 'checked-in' }, new Date(2026, 11, 26, 10, 0)),
+    [],
+  );
+  // A future booking is never flagged.
+  assert.deepEqual(attentionFlags(book(), NOW), []);
+});
+
+test('attention flag: ready but not collected past the expected finish', () => {
+  // Mon 9am medium full groom: expected ready 11:00am.
+  const ready = { ...book(), status: 'ready' };
+  assert.deepEqual(attentionFlags(ready, new Date(2026, 11, 28, 10, 30)), []);
+  assert.deepEqual(attentionFlags(ready, new Date(2026, 11, 28, 11, 0)), []);
+  assert.deepEqual(attentionFlags(ready, new Date(2026, 11, 28, 11, 45)), [
+    { kind: 'ready_not_collected', minutesWaiting: 45 },
+  ]);
+  // Collected, grooming and checked-in dogs are not flagged here.
+  for (const status of ['checked-in', 'grooming', 'collected']) {
+    assert.deepEqual(
+      attentionFlags({ ...ready, status }, new Date(2026, 11, 28, 12, 0)),
+      [],
+    );
+  }
+});
+
+test('attention list is earliest first and skips dogs that are fine', () => {
+  const late = book({ id: 'a1', dogName: 'Ziggy', date: TODAY, startTimeId: 'start-0900' });
+  const waiting = {
+    ...book({ id: 'a2', dogName: 'Archie', groomerId: 'priya', date: TODAY, startTimeId: 'start-0800' }),
+    status: 'ready',
+  }; // expected ready 10:00am
+  const fine = book({ id: 'a3', dogName: 'Milo', groomerId: 'tom', serviceId: 'bath-brush', date: '2026-12-29' });
+  const list = attentionAppointments([late, fine, waiting], new Date(2026, 11, 26, 10, 30));
+  assert.deepEqual(
+    list.map((entry) => entry.appointment.dogName),
+    ['Archie', 'Ziggy'],
+  );
+  assert.deepEqual(list[0].flags, [
+    { kind: 'ready_not_collected', minutesWaiting: 30 },
+  ]);
+  assert.deepEqual(list[1].flags, [{ kind: 'start_passed', minutesLate: 90 }]);
+  assert.deepEqual(attentionAppointments([], NOW), []);
+  assert.deepEqual(attentionFlags(null, NOW), []);
+  assert.deepEqual(attentionFlags({ status: 'booked', date: 'soon' }, NOW), []);
 });
