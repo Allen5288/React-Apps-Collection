@@ -39,12 +39,14 @@ export const AuthProvider = (props) => {
       setError("");
       await logoutUser();
       setUserInfo(null);
-      localStorage.clear();
+      localStorage.removeItem("access_token");
+      localStorage.removeItem("user_info");
     } catch (error) {
       console.error('Logout failed:', error);
       // Even if logout API fails, we should still clear local state
       setUserInfo(null);
-      localStorage.clear();
+      localStorage.removeItem("access_token");
+      localStorage.removeItem("user_info");
     }
   };
 

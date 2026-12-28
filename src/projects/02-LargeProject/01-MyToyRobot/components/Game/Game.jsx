@@ -41,7 +41,7 @@ const getRandomPosition = (exclude = []) => {
 };
 
 const Game = () => {
-  const [robotPositionOnBoard, setRobotPositionOnBoard] = useState(() => getRandomPosition());
+  const [robotPositionOnBoard, setRobotPositionOnBoard] = useState(() => ({ ...getRandomPosition(), face: "North" }));
   const [reportMessage, setReportMessage] = useState("");
   const [isPlaced, setIsPlaced] = useState(true);
   const [keyPressed, setKeyPressed] = useState(null);
@@ -189,7 +189,7 @@ const Game = () => {
       return;
     }
     
-    const newRobot = getRandomPosition();
+    const newRobot = { x, y };
     const newMonster = getRandomPosition([newRobot]);
     const newGoal = getRandomPosition([newRobot, newMonster]);
     setRobotPositionOnBoard({ ...newRobot, face });
@@ -267,18 +267,20 @@ const Game = () => {
     if (!isPlaced) return;
     if (robotPositionOnBoard.x === monsterPosition.x && robotPositionOnBoard.y === monsterPosition.y) {
       setReportMessage("Game Over! Robot was caught by the monster! 点击确认重新开始");
-      setTimeout(() => {
+      const timer = setTimeout(() => {
         if (window.confirm("你被怪物抓住了，游戏结束！是否重新开始？")) {
           handleReset();
         }
       }, 100);
+      return () => clearTimeout(timer);
     } else if (robotPositionOnBoard.x === goalPosition.x && robotPositionOnBoard.y === goalPosition.y) {
       setReportMessage("Congratulations! Robot reached the goal! 点击确认胜利");
-      setTimeout(() => {
+      const timer = setTimeout(() => {
         if (window.confirm("你已到达终点，胜利！是否重新开始？")) {
           handleReset();
         }
       }, 100);
+      return () => clearTimeout(timer);
     }
   }, [robotPositionOnBoard, monsterPosition, goalPosition, isPlaced]);
 

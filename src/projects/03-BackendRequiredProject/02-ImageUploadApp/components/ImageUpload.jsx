@@ -1,7 +1,6 @@
 import React, { Fragment, useState } from "react";
 import Message from "./Message";
 import Progress from "./Progress";
-import { isEmpty, set } from "lodash";
 import axiosInstance from "../request/axio";
 import { getApiBaseUrl, isSandboxMode } from "../../apiConfig";
 
@@ -105,7 +104,7 @@ const ImageUploadComp = () => {
           className="btn btn-primary btn-block mt-4"
         />
       </form>
-      {isEmpty(uploadedFile) ? (
+      {(!uploadedFile || Object.keys(uploadedFile).length === 0) ? (
         <div className="mt-4">
           <h3>No file uploaded yet</h3>
         </div>

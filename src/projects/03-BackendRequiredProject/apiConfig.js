@@ -7,6 +7,7 @@ export function sanitizeApiUrl(raw) {
   if (!raw || typeof raw !== "string") return "";
   try {
     const parsed = new URL(raw.trim());
+    if (parsed.username || parsed.password) return "";
     const isLocal = parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1";
     if (parsed.protocol === "https:" || (parsed.protocol === "http:" && isLocal)) {
       return (parsed.origin + parsed.pathname).replace(/\/+$/, "");

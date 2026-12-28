@@ -131,12 +131,23 @@ body {
   gap: 15px;
   padding-bottom: 10px;
 }
-.forecast .forecast-container::-webkit-scrollbar {
-  height: 6px;
+.forecast .forecast-container {
+  --scrollbar-thumb: rgba(0, 0, 0, 0.35);
+  --scrollbar-track: transparent;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
 }
-.forecast .forecast-container::-webkit-scrollbar-thumb {
-  background: #ddd;
-  border-radius: 10px;
+@supports not (scrollbar-color: auto) {
+  .forecast .forecast-container {
+    scrollbar-width: auto;
+  }
+  .forecast .forecast-container::-webkit-scrollbar {
+    height: 6px;
+  }
+  .forecast .forecast-container::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border-radius: 3px;
+  }
 }
 .forecast .forecast-container .forecast-item {
   min-width: 120px;

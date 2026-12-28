@@ -42,6 +42,7 @@ export default function AuthInputs() {
           </label>
           <input
             type="password"
+          autoComplete="current-password"
             className={passwordNotValid ? "invalid" : undefined}
             onChange={(event) =>
               handleInputChange("password", event.target.value)

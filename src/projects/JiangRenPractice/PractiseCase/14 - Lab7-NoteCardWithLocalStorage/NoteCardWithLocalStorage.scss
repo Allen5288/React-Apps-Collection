@@ -141,13 +141,19 @@
             font-size: 1rem;
             line-height: 1.6;
 
-            &::-webkit-scrollbar {
-              width: 5px;
-            }
-
-            &::-webkit-scrollbar-thumb {
-              background-color: rgba(0, 0, 0, 0.2);
-              border-radius: 10px;
+            --scrollbar-thumb: rgba(0, 0, 0, 0.35);
+            --scrollbar-track: transparent;
+            scrollbar-width: thin;
+            scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+            @supports not (scrollbar-color: auto) {
+              scrollbar-width: auto;
+              &::-webkit-scrollbar {
+                width: 6px;
+              }
+              &::-webkit-scrollbar-thumb {
+                background: var(--scrollbar-thumb);
+                border-radius: 3px;
+              }
             }
           }
 
