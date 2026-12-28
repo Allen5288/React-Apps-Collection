@@ -8,19 +8,25 @@ import {
   attentionFlags,
   cancelAppointment,
   canRescheduleOrCancel,
+  clearDemoAppointments,
   appointmentEndMinutes,
   appointmentTotalCents,
   boardGroups,
   canAdvance,
   createAppointment,
+  demoSeedAppointments,
+  filterAppointments,
   formatDuration,
   groomerDayLoad,
   gstIncludedCents,
+  hasActiveFilters,
+  isDemoAppointment,
   minutesLabel,
   quoteAppointment,
   rescheduleAppointment,
   STATUS_FLOW,
 } from './appointments.js';
+import { loadAppointments, saveAppointments } from './storage.js';
 
 // Fixed "now": Saturday 26 Dec 2026, 7:00am local — before the
 // first start time, so same-day bookings are open.
@@ -569,4 +575,198 @@ test('attention list is earliest first and skips dogs that are fine', () => {
   assert.deepEqual(attentionAppointments([], NOW), []);
   assert.deepEqual(attentionFlags(null, NOW), []);
   assert.deepEqual(attentionFlags({ status: 'booked', date: 'soon' }, NOW), []);
+});
+
+// --- Day 4: demo seed + filters/search ---
+
+test('demo seed covers every status, relative dates, demo flag and ids', () => {
+  // Seeded mid-afternoon on purpose: the seed is a morning board
+  // snapshot and must still come out whole, not refused for
+  // start times that have passed by loading time.
+  const seed = demoSeedAppointments(new Date(2026, 11, 29, 15, 0));
+  assert.equal(seed.length, 7);
+  assert.deepEqual(
+    [...new Set(seed.map((appointment) => appointment.status))].sort(),
+    [...STATUS_FLOW].sort(),
+  );
+  assert.ok(seed.every((appointment) => isDemoAppointment(appointment)));
+  assert.deepEqual(
+    seed.map((appointment) => appointment.id),
+    ['demo-1', 'demo-2', 'demo-3', 'demo-4', 'demo-5', 'demo-6', 'demo-7'],
+  );
+  // Five dogs today, two booked for tomorrow.
+  assert.equal(
+    seed.filter((appointment) => appointment.date === '2026-12-29').length,
+    5,
+  );
+  assert.equal(
+    seed.filter((appointment) => appointment.date === '2026-12-30').length,
+    2,
+  );
+  // Relative dates roll over a month (and year) boundary.
+  const newYear = demoSeedAppointments(new Date(2026, 11, 31, 9, 0));
+  assert.ok(
+    newYear.some((appointment) => appointment.date === '2027-01-01'),
+  );
+  assert.ok(
+    newYear.every(
+      (appointment) =>
+        appointment.date === '2026-12-31' ||
+        appointment.date === '2027-01-01',
+    ),
+  );
+});
+
+test('demo seed obeys the booking rules: no overlap, inside caps, snapshots', () => {
+  const seed = demoSeedAppointments(new Date(2026, 11, 29, 7, 0));
+  for (const groomerId of ['jess', 'priya', 'tom']) {
+    for (const date of ['2026-12-29', '2026-12-30']) {
+      const load = groomerDayLoad(seed, date, groomerId);
+      assert.ok(
+        load.bookedMinutes <= load.maxMinutes,
+        `${groomerId} ${date} over cap`,
+      );
+      const mine = seed
+        .filter(
+          (appointment) =>
+            appointment.groomerId === groomerId && appointment.date === date,
+        )
+        .sort((a, b) => a.startMinutes - b.startMinutes);
+      for (let i = 1; i < mine.length; i += 1) {
+        assert.ok(
+          mine[i].startMinutes >= appointmentEndMinutes(mine[i - 1]),
+          `${groomerId} ${date} overlap`,
+        );
+      }
+    }
+  }
+  // Snapshotted like a real booking: medium full groom $105 plus
+  // teeth $15, and the puppy intro carries its age.
+  const biscuit = seed.find((appointment) => appointment.dogName === 'Biscuit');
+  assert.equal(appointmentTotalCents(biscuit), 12000);
+  assert.equal(biscuit.durationMinutes, 130);
+  const noodle = seed.find((appointment) => appointment.dogName === 'Noodle');
+  assert.equal(noodle.serviceId, 'puppy-intro');
+  assert.equal(noodle.puppyAgeMonths, 4);
+});
+
+test('demo seed survives a storage save/load round trip, flag included', () => {
+  const data = new Map();
+  const storage = {
+    getItem: (key) => (data.has(key) ? data.get(key) : null),
+    setItem: (key, value) => data.set(key, String(value)),
+  };
+  const seed = demoSeedAppointments(new Date(2026, 11, 29, 7, 0));
+  assert.equal(saveAppointments(storage, seed), true);
+  assert.deepEqual(loadAppointments(storage), seed);
+});
+
+test('clearDemoAppointments removes only demo dogs, input untouched', () => {
+  const seed = demoSeedAppointments(new Date(2026, 11, 29, 7, 0));
+  const real = book({ id: 'appointment-real', date: '2026-12-30' });
+  const board = [...seed, real];
+  const result = clearDemoAppointments(board);
+  assert.equal(result.removed, 7);
+  assert.deepEqual(result.appointments, [real]);
+  assert.equal(board.length, 8);
+  assert.equal(isDemoAppointment(real), false);
+  assert.equal(isDemoAppointment(null), false);
+  assert.equal(isDemoAppointment({ demo: 'yes' }), false);
+  assert.deepEqual(clearDemoAppointments([real]), {
+    appointments: [real],
+    removed: 0,
+  });
+});
+
+test('filterAppointments: status, date and groomer, alone and combined', () => {
+  const seed = demoSeedAppointments(new Date(2026, 11, 29, 7, 0));
+  const names = (list) => list.map((appointment) => appointment.dogName);
+  assert.deepEqual(names(filterAppointments(seed)), names(seed));
+  assert.deepEqual(names(filterAppointments(seed, {})), names(seed));
+  assert.deepEqual(
+    names(filterAppointments(seed, { status: 'booked' })),
+    ['Miso', 'Ziggy', 'Bear'],
+  );
+  assert.deepEqual(
+    names(filterAppointments(seed, { date: '2026-12-30' })),
+    ['Ziggy', 'Bear'],
+  );
+  assert.deepEqual(
+    names(filterAppointments(seed, { groomerId: 'priya' })),
+    ['Pepper', 'Noodle', 'Ziggy'],
+  );
+  // Combined with AND: tomorrow's booked dogs with Tom is Bear only.
+  assert.deepEqual(
+    names(
+      filterAppointments(seed, {
+        status: 'booked',
+        date: '2026-12-30',
+        groomerId: 'tom',
+      }),
+    ),
+    ['Bear'],
+  );
+  // 'all' and blanks mean no restriction.
+  assert.deepEqual(
+    names(
+      filterAppointments(seed, {
+        status: 'all',
+        groomerId: 'all',
+        date: '  ',
+        search: ' ',
+      }),
+    ),
+    names(seed),
+  );
+});
+
+test('filterAppointments search matches dog or owner, case-insensitive', () => {
+  const seed = demoSeedAppointments(new Date(2026, 11, 29, 7, 0));
+  const names = (list) => list.map((appointment) => appointment.dogName);
+  assert.deepEqual(names(filterAppointments(seed, { search: 'bisc' })), [
+    'Biscuit',
+  ]);
+  assert.deepEqual(names(filterAppointments(seed, { search: 'CHEN' })), [
+    'Biscuit',
+  ]);
+  assert.deepEqual(names(filterAppointments(seed, { search: '  nair ' })), [
+    'Ziggy',
+  ]);
+  assert.deepEqual(filterAppointments(seed, { search: 'nobody' }), []);
+  // Search combines with the other filters, it does not replace them.
+  assert.deepEqual(
+    names(filterAppointments(seed, { status: 'ready', search: 'chen' })),
+    [],
+  );
+});
+
+test('filterAppointments: unknown status or groomer matches nothing, junk is safe', () => {
+  const seed = demoSeedAppointments(new Date(2026, 11, 29, 7, 0));
+  assert.deepEqual(filterAppointments(seed, { status: 'sleeping' }), []);
+  assert.deepEqual(filterAppointments(seed, { groomerId: 'nobody' }), []);
+  assert.equal(filterAppointments(seed, null).length, seed.length);
+  assert.equal(
+    filterAppointments(seed, { status: 42, search: null }).length,
+    seed.length,
+  );
+  const before = seed.map((appointment) => appointment.id);
+  filterAppointments(seed, { status: 'booked' });
+  assert.deepEqual(
+    seed.map((appointment) => appointment.id),
+    before,
+  );
+});
+
+test('hasActiveFilters spots any restriction and ignores blanks', () => {
+  assert.equal(hasActiveFilters(), false);
+  assert.equal(hasActiveFilters({}), false);
+  assert.equal(
+    hasActiveFilters({ status: 'all', groomerId: 'all', date: '', search: ' ' }),
+    false,
+  );
+  assert.equal(hasActiveFilters({ status: 'ready' }), true);
+  assert.equal(hasActiveFilters({ groomerId: 'tom' }), true);
+  assert.equal(hasActiveFilters({ date: '2026-12-29' }), true);
+  assert.equal(hasActiveFilters({ search: 'miso' }), true);
+  assert.equal(hasActiveFilters(null), false);
 });

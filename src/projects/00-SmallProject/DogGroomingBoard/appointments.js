@@ -27,7 +27,9 @@
 // backwards. Day 3 adds reschedule / cancel while still booked
 // (a checked-in dog cannot be moved) and clock-derived attention
 // flags for a start passed without check-in and a ready dog not
-// yet collected.
+// yet collected. Day 4 adds demo seed appointments across every
+// status and board filters / search (status, date, groomer, dog
+// or owner name).
 import {
   CLOSE_MINUTES,
   getAddOn,
@@ -498,4 +500,211 @@ export function attentionAppointments(appointments, now = new Date()) {
         a.appointment.startMinutes - b.appointment.startMinutes ||
         a.appointment.dogName.localeCompare(b.appointment.dogName),
     );
+}
+
+// --- Day 4: demo seed appointments, and board filters / search ---
+
+function dateOffsetString(now, offsetDays) {
+  const date = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  date.setDate(date.getDate() + offsetDays);
+  return localDateString(date);
+}
+
+// Demo appointments for a first visit, so the board shows every
+// stage instead of five empty columns. They are built through
+// createAppointment itself (validated as if booked at 7am today,
+// before the first start time), so a demo dog is only ever a
+// booking the normal rules would accept — qualified groomer, no
+// overlap, inside the daily minutes cap, prices snapshotted the
+// same way — and then moved to its demo status. Dates are
+// relative to `now` (today, plus two booked for tomorrow), so
+// the seed stays plausible whenever it is loaded; a fixed date
+// would go stale the day after it was written. Ids are fixed
+// demo-* ids and every seed appointment carries `demo: true`,
+// which is how the screen labels them, how clearing finds them,
+// and how the day summary can split demo takings from real ones.
+// The screen loads these only when nothing has ever been stored
+// (see hasStoredAppointments in storage.js), so a real board —
+// even an empty one the counter cleared — is never overwritten
+// or re-seeded.
+export function demoSeedAppointments(now = new Date()) {
+  const today = dateOffsetString(now, 0);
+  const tomorrow = dateOffsetString(now, 1);
+  const bookedAt = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate(),
+    7,
+    0,
+  );
+  const seed = [
+    {
+      id: 'demo-1',
+      ownerName: 'Mia Chen',
+      dogName: 'Biscuit',
+      dogSize: 'medium',
+      serviceId: 'full-groom',
+      addOnIds: ['teeth-clean'],
+      groomerId: 'jess',
+      date: today,
+      startTimeId: 'start-0800',
+      notes: 'Demo appointment.',
+      status: 'collected',
+    },
+    {
+      id: 'demo-2',
+      ownerName: 'Jack Thompson',
+      dogName: 'Pepper',
+      dogSize: 'small',
+      serviceId: 'bath-brush',
+      addOnIds: ['nail-trim-addon'],
+      groomerId: 'priya',
+      date: today,
+      startTimeId: 'start-0800',
+      notes: 'Demo appointment.',
+      status: 'ready',
+    },
+    {
+      id: 'demo-3',
+      ownerName: 'Sam Okafor',
+      dogName: 'Rocky',
+      dogSize: 'large',
+      serviceId: 'deshed',
+      addOnIds: [],
+      groomerId: 'tom',
+      date: today,
+      startTimeId: 'start-0900',
+      notes: 'Demo appointment. Double coat, blows out everywhere.',
+      status: 'grooming',
+    },
+    {
+      id: 'demo-4',
+      ownerName: 'Ella Murphy',
+      dogName: 'Noodle',
+      dogSize: 'medium',
+      serviceId: 'puppy-intro',
+      puppyAgeMonths: 4,
+      addOnIds: ['teeth-clean'],
+      groomerId: 'priya',
+      date: today,
+      startTimeId: 'start-1030',
+      notes: 'Demo appointment. First groom, take it gently.',
+      status: 'checked-in',
+    },
+    {
+      id: 'demo-5',
+      ownerName: 'Liam Doyle',
+      dogName: 'Miso',
+      dogSize: 'small',
+      serviceId: 'nail-trim',
+      addOnIds: [],
+      groomerId: 'jess',
+      date: today,
+      startTimeId: 'start-1330',
+      notes: 'Demo appointment.',
+      status: 'booked',
+    },
+    {
+      id: 'demo-6',
+      ownerName: 'Priya Nair',
+      dogName: 'Ziggy',
+      dogSize: 'large',
+      serviceId: 'full-groom',
+      addOnIds: ['de-matting'],
+      groomerId: 'priya',
+      date: tomorrow,
+      startTimeId: 'start-0900',
+      notes: 'Demo appointment. Matting behind the ears.',
+      status: 'booked',
+    },
+    {
+      id: 'demo-7',
+      ownerName: 'Sarah Wilson',
+      dogName: 'Bear',
+      dogSize: 'xlarge',
+      serviceId: 'bath-brush',
+      addOnIds: ['flea-bath'],
+      groomerId: 'tom',
+      date: tomorrow,
+      startTimeId: 'start-1200',
+      notes: 'Demo appointment.',
+      status: 'booked',
+    },
+  ];
+  const appointments = [];
+  for (const entry of seed) {
+    const { status, ...input } = entry;
+    const result = createAppointment(input, appointments, bookedAt);
+    // The seed above is fixed and checked by tests; a refusal
+    // here would mean the price list changed under it, and a
+    // shorter demo board beats a broken one.
+    if (result.ok) {
+      appointments.push({ ...result.appointment, status, demo: true });
+    }
+  }
+  return appointments;
+}
+
+export function isDemoAppointment(appointment) {
+  return Boolean(appointment && appointment.demo === true);
+}
+
+// Remove only the demo appointments. Returns
+// { appointments, removed } — real bookings are never touched,
+// and the input array is never mutated.
+export function clearDemoAppointments(appointments) {
+  const remaining = appointments.filter(
+    (appointment) => !isDemoAppointment(appointment),
+  );
+  return {
+    appointments: remaining,
+    removed: appointments.length - remaining.length,
+  };
+}
+
+function filterText(value) {
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+// Board filters: status, date, groomer and a dog-or-owner search,
+// combined with AND so the counter can narrow to, say, today's
+// ready dogs with Priya matching "chen". An empty/'all' status or
+// groomer, an empty date and a blank search each mean "no
+// restriction on that field"; a status or groomer outside the
+// known lists matches nothing rather than silently showing
+// everything. Search is a case-insensitive substring of the dog
+// name or the owner name — the two names a caller gives. Filtering
+// is a view only: it never changes overlap or cap load, attention
+// flags, or what is stored. Input is never mutated.
+export function filterAppointments(appointments, filters = {}) {
+  const status = filterText(filters?.status) || 'all';
+  const date = filterText(filters?.date);
+  const groomerId = filterText(filters?.groomerId) || 'all';
+  const search = filterText(filters?.search).toLowerCase();
+  return appointments.filter((appointment) => {
+    if (status !== 'all' && appointment.status !== status) return false;
+    if (date && appointment.date !== date) return false;
+    if (groomerId !== 'all' && appointment.groomerId !== groomerId) {
+      return false;
+    }
+    if (
+      search &&
+      !appointment.dogName.toLowerCase().includes(search) &&
+      !appointment.ownerName.toLowerCase().includes(search)
+    ) {
+      return false;
+    }
+    return true;
+  });
+}
+
+export function hasActiveFilters(filters = {}) {
+  const status = filterText(filters?.status) || 'all';
+  const groomerId = filterText(filters?.groomerId) || 'all';
+  return (
+    status !== 'all' ||
+    groomerId !== 'all' ||
+    Boolean(filterText(filters?.date)) ||
+    Boolean(filterText(filters?.search))
+  );
 }

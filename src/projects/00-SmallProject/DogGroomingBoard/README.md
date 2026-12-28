@@ -11,10 +11,12 @@ dog count. Prices are GST-inclusive AUD — the total shown is
 the total paid, with the GST component inside it stated for the
 receipt.
 
-Commit 3 of 5 (28 Dec 2026): a still-booked appointment can be
-rescheduled or cancelled from the board, and dogs needing the
-counter are flagged — start time passed without check-in, or
-ready past the expected finish but not collected. Day 2 wired
+Commit 4 of 5 (29 Dec 2026): a first visit loads demo seed
+appointments across every status, and the board can be filtered
+and searched by status, date, groomer, and dog or owner name.
+Day 3 added reschedule/cancel while still booked plus attention
+flags for a start passed without check-in and a ready dog not
+collected. Day 2 wired
 the route in `src/App.js` (`/dogGroomingBoard`) and persisted
 appointments in localStorage; day 1 landed the price list, dog
 sizes and groomers, the booking rules with named failure
@@ -31,11 +33,11 @@ reasons, the board screen grouped by stage, and tests.
 - **Day 2 (27 Dec 2026):** wire the route in `src/App.js` +
   localStorage persistence, so a refresh mid-morning does not
   wipe the board.
-- **Day 3 (28 Dec 2026, this commit):** reschedule or cancel an appointment
+- **Day 3 (28 Dec 2026):** reschedule or cancel an appointment
   while it is still booked (a dog already checked in cannot be
   moved) + attention flags for dogs whose start has passed
   without check-in and dogs ready but not collected.
-- **Day 4 (29 Dec 2026):** demo seed appointments across every
+- **Day 4 (29 Dec 2026, this commit):** demo seed appointments across every
   status + board filters and search (status, date, groomer,
   dog or owner name).
 - **Day 5 (30 Dec 2026):** day summary — appointments per
@@ -67,7 +69,9 @@ cancelled from the board and the groomer's time is freed for
 another dog straight away; and the board itself points at the
 two dogs who need a person rather than a stage — one whose
 start has passed with no check-in, and one ready and waiting
-past the time the owner was told.
+past the time the owner was told. And when the phone rings —
+"is Pepper ready?", "what has Priya got on tomorrow?" — the
+counter filters the board instead of scanning five columns.
 
 ## 2026-12-26 — Day 1: price list, booking rules, groomer caps, screen
 
@@ -266,3 +270,65 @@ The rules stay in `appointments.js` as pure functions:
   start passes until something on screen changes.
 - Still no demo seed or filters (day 4) and no day summary
   (day 5).
+
+## 2026-12-29 — Day 4: demo seed + filters/search
+
+A first visit used to show five empty columns, which proves
+nothing about how the board reads with dogs on it. Now, when
+nothing has ever been stored, the board loads seven demo
+appointments — collected, ready, grooming, checked in, and
+booked today, plus two booked for tomorrow — across all three
+groomers, four sizes and every service, so each stage, the
+attention flags and the filters below can be tried straight
+away. A stored board is never re-seeded: even an empty board
+the counter cleared on purpose stays empty, and a corrupt
+stored entry counts as stored, so the seed never papers over
+it (the day-2 `hasStoredAppointments` distinction). An empty
+board offers a "Load demo appointments" button instead.
+
+The rules stay in `appointments.js` as pure functions:
+
+- `demoSeedAppointments(now)` builds the seed through
+  `createAppointment` itself, validated as if booked at 7am
+  today, so a demo dog is only ever a booking the normal rules
+  would accept — qualified groomer, no overlap, inside the
+  daily minutes cap, prices snapshotted the same way — then
+  moves it to its demo status. Dates are relative to today
+  (tomorrow rolls over month and year boundaries), ids are
+  fixed `demo-*`, and every seed appointment carries
+  `demo: true`, which is how the screen labels it, how
+  `clearDemoAppointments` removes only demo dogs and never a
+  real booking, and how the day-5 summary will split demo
+  takings from real ones. The seed survives a storage
+  save/load round trip, flag included.
+- `filterAppointments(appointments, { status, date, groomerId,
+  search })` narrows the board with AND across the four
+  fields, so "today's ready dogs with Priya" is one view. An
+  empty or `all` status/groomer, an empty date and a blank
+  search each mean no restriction; a status or groomer outside
+  the known lists matches nothing rather than silently showing
+  everything. Search is a case-insensitive substring of the dog
+  name or the owner name — the two names a caller gives.
+  `hasActiveFilters` drives the clear-filters button and the
+  "showing X of Y" line. Filtering is a view only: it never
+  changes groomer load, attention flags (the attention count
+  still covers the whole board, filtered or not), or what is
+  stored.
+
+### Honest limits (day 4)
+
+- The seed is a morning snapshot: loaded late in the day, the
+  ready demo dog and the booked 1:30pm nail trim will already
+  be flagged as needing attention. That shows the flags
+  working, but it is not a board that re-plans itself around
+  the clock.
+- Demo appointments are real appointments once loaded — they
+  hold groomer slots and minutes until cleared, deliberately,
+  so the caps behave honestly. Clearing them is one button,
+  but nothing clears them automatically.
+- Search covers dog and owner names only, not service, notes
+  or phone (there is no phone field), and it is a plain
+  substring match — no fuzzy spelling tolerance for a name
+  heard over a noisy counter.
+- Filters do not persist across a refresh, and there is still
+  no day summary (day 5).
