@@ -142,6 +142,7 @@ export const RegisterPage = () => {
           <label htmlFor="password">Password</label>
           <input
             type="password"
+          autoComplete="new-password"
             id="password"
             name="password"
             className={`cms-form-input ${fieldErrors.password ? 'cms-form-input-error' : ''}`}
@@ -156,6 +157,7 @@ export const RegisterPage = () => {
           <label htmlFor="confirmPassword">Confirm Password</label>
           <input
             type="password"
+          autoComplete="new-password"
             id="confirmPassword"
             name="confirmPassword"
             className={`cms-form-input ${fieldErrors.confirmPassword ? 'cms-form-input-error' : ''}`}

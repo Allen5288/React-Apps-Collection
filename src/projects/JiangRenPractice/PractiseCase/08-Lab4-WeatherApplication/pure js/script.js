@@ -1,7 +1,7 @@
 // Weather App JavaScript
 
 // API key for OpenWeatherMap (you'll need to replace this with your own)
-const API_KEY = '5d50cb77a4d850371ce5a430e31c9b24'; // Replace with your actual API key
+const API_KEY = 'YOUR_API_KEY'; // Replace with your actual API key
 const DEFAULT_CITY = 'Sydney';
 
 // DOM Elements
@@ -53,7 +53,7 @@ async function getWeatherData(city) {
   try {
     // Current weather
     const currentResponse = await fetch(
-      `https://api.openweathermap.org/data/2.5/weather?q=${city}&appid=${API_KEY}&units=metric`
+      `https://api.openweathermap.org/data/2.5/weather?q=${encodeURIComponent(city)}&appid=${API_KEY}&units=metric`
     );
     
     if (!currentResponse.ok) {
@@ -64,7 +64,7 @@ async function getWeatherData(city) {
     
     // Forecast
     const forecastResponse = await fetch(
-      `https://api.openweathermap.org/data/2.5/forecast?q=${city}&appid=${API_KEY}&units=metric`
+      `https://api.openweathermap.org/data/2.5/forecast?q=${encodeURIComponent(city)}&appid=${API_KEY}&units=metric`
     );
     
     if (!forecastResponse.ok) {
@@ -209,11 +209,15 @@ function initializeWithDefaultData() {
     const forecastItem = document.createElement('div');
     forecastItem.className = 'forecast-item';
     
-    forecastItem.innerHTML = `
-      <p class="day">${days[i]}</p>
-      <i class="${icons[i]}"></i>
-      <p class="temp">${temps[i]}°C</p>
-    `;
+    const dayEl = document.createElement('p');
+    dayEl.className = 'day';
+    dayEl.textContent = days[i];
+    const iconEl = document.createElement('i');
+    iconEl.className = icons[i];
+    const tempEl = document.createElement('p');
+    tempEl.className = 'temp';
+    tempEl.textContent = `${temps[i]}°C`;
+    forecastItem.append(dayEl, iconEl, tempEl);
     
     forecastContainer.appendChild(forecastItem);
   }

@@ -656,9 +656,10 @@
                     participantDiv = document.createElement('div');
                     participantDiv.id = `participant-${participant.sid}`;
                     participantDiv.className = 'video-box active';
-                    participantDiv.innerHTML = `
-                        <div class="video-label">${participant.identity}</div>
-                    `;
+                    const videoLabel = document.createElement('div');
+                    videoLabel.className = 'video-label';
+                    videoLabel.textContent = participant.identity;
+                    participantDiv.appendChild(videoLabel);
                     remoteContainer.appendChild(participantDiv);
                 }
 
@@ -796,13 +797,18 @@
                 this.participants.forEach((participant, sid) => {
                     const participantDiv = document.createElement('div');
                     participantDiv.className = 'participant-item';
-                    participantDiv.innerHTML = `
-                        <div class="participant-info">
-                            <div class="participant-id">${participant.identity}</div>
-                            <div class="participant-status">Tracks: ${participant.tracks.size}</div>
-                        </div>
-                        <div class="status-indicator connected"></div>
-                    `;
+                    const info = document.createElement('div');
+                    info.className = 'participant-info';
+                    const pid = document.createElement('div');
+                    pid.className = 'participant-id';
+                    pid.textContent = participant.identity;
+                    const pstatus = document.createElement('div');
+                    pstatus.className = 'participant-status';
+                    pstatus.textContent = `Tracks: ${participant.tracks.size}`;
+                    info.append(pid, pstatus);
+                    const indicator = document.createElement('div');
+                    indicator.className = 'status-indicator connected';
+                    participantDiv.append(info, indicator);
                     listContainer.appendChild(participantDiv);
                 });
             }

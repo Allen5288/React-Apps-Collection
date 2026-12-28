@@ -4,7 +4,7 @@ import { Button, Container, Box, Typography } from "@mui/material";
 import "./WeatherApp.scss";
 
 function WeatherApp() {
-  const apiKey = "5d50cb77a4d850371ce5a430e31c9b24";
+  const apiKey = import.meta.env.VITE_OPENWEATHER_API_KEY || "";
   const [city, setCity] = useState("");
   const [weatherData, setWeatherData] = useState({
     icon: "",

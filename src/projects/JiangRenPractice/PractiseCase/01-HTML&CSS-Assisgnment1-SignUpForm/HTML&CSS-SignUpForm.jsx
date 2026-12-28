@@ -47,7 +47,8 @@ function SignUpForm() {
           <div className="form-group">
             <label htmlFor="password">Password:</label>
             <input 
-              type="password" 
+              type="password"
+          autoComplete="new-password" 
               id="password" 
               name="password" 
               pattern="(?=.*\d)(?=.*[a-z])(?=.*[A-Z]).{8,}"
@@ -60,7 +61,8 @@ function SignUpForm() {
           <div className="form-group">
             <label htmlFor="confirm-password">Confirm Password:</label>
             <input 
-              type="password" 
+              type="password"
+          autoComplete="new-password" 
               id="confirm-password" 
               name="confirm-password" 
               required 

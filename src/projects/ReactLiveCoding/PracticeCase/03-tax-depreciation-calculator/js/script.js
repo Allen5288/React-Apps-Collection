@@ -158,24 +158,35 @@ document.addEventListener('DOMContentLoaded', function() {
         const salvageValue = parseFloat(document.getElementById('salvage-value').value);
         const usefulLife = parseInt(document.getElementById('useful-life').value);
         
-        calculationSummary.innerHTML = `
-            <p><strong>Method:</strong> ${methodName}</p>
-            <p><strong>Asset Cost:</strong> ${formatCurrency(assetCost)}</p>
-            <p><strong>Salvage Value:</strong> ${formatCurrency(salvageValue)}</p>
-            <p><strong>Useful Life:</strong> ${usefulLife} years</p>
-        `;
+        calculationSummary.textContent = '';
+        for (const [label, val] of [
+            ['Method:', methodName],
+            ['Asset Cost:', formatCurrency(assetCost)],
+            ['Salvage Value:', formatCurrency(salvageValue)],
+            ['Useful Life:', `${usefulLife} years`],
+        ]) {
+            const p = document.createElement('p');
+            const strong = document.createElement('strong');
+            strong.textContent = label;
+            p.append(strong, ` ${val}`);
+            calculationSummary.appendChild(p);
+        }
         
         // Create table rows for each year's data
         results.forEach(result => {
             const row = document.createElement('tr');
             
-            row.innerHTML = `
-                <td>${result.year}</td>
-                <td>${formatCurrency(result.beginningBookValue)}</td>
-                <td>${formatCurrency(result.annualDepreciation)}</td>
-                <td>${formatCurrency(result.accumulatedDepreciation)}</td>
-                <td>${formatCurrency(result.endingBookValue)}</td>
-            `;
+            for (const cellVal of [
+                String(result.year),
+                formatCurrency(result.beginningBookValue),
+                formatCurrency(result.annualDepreciation),
+                formatCurrency(result.accumulatedDepreciation),
+                formatCurrency(result.endingBookValue),
+            ]) {
+                const td = document.createElement('td');
+                td.textContent = cellVal;
+                row.appendChild(td);
+            }
             
             resultsBody.appendChild(row);
         });

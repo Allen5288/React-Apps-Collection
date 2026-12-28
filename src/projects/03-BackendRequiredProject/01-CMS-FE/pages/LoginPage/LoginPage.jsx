@@ -112,6 +112,7 @@ export const LoginPage = () => {
           <label htmlFor="password">Password</label>
           <input
             type="password"
+          autoComplete="current-password"
             id="password"
             name="password"
             className={`cms-form-input ${fieldErrors.password ? 'cms-form-input-error' : ''}`}
