@@ -30,6 +30,14 @@
 // ready past the expected finish but not collected — with a
 // count at the top of the board. The flags are worked out from
 // the clock on each render, never stored.
+//
+// Day 4: a first visit (nothing ever stored) loads demo seed
+// appointments across every status, labelled demo and clearable
+// without touching real bookings; a stored board — even an
+// empty one — is never re-seeded. Board filters and search
+// (status, date, groomer, dog or owner name) narrow what is
+// shown; they are a view only and never change load, flags or
+// what is stored.
 import { useEffect, useRef, useState } from 'react';
 import {
   ADD_ONS,
@@ -50,18 +58,27 @@ import {
   cancelAppointment,
   canAdvance,
   canRescheduleOrCancel,
+  clearDemoAppointments,
   createAppointment,
+  demoSeedAppointments,
+  filterAppointments,
   formatDuration,
   formatPriceCents,
   groomerDayLoad,
   gstIncludedCents,
+  hasActiveFilters,
+  isDemoAppointment,
   localDateString,
   minutesLabel,
   quoteAppointment,
   rescheduleAppointment,
   STATUS_LABELS,
 } from './appointments.js';
-import { loadAppointments, saveAppointments } from './storage.js';
+import {
+  hasStoredAppointments,
+  loadAppointments,
+  saveAppointments,
+} from './storage.js';
 
 const REASON_MESSAGES = {
   missing_owner: 'Add the owner name first.',
@@ -122,8 +139,14 @@ export default function DogGroomingBoard() {
   const [startTimeId, setStartTimeId] = useState(START_TIMES[1].id);
   const [notes, setNotes] = useState('');
   const [appointments, setAppointments] = useState(() =>
-    loadAppointments(window.localStorage),
+    hasStoredAppointments(window.localStorage)
+      ? loadAppointments(window.localStorage)
+      : demoSeedAppointments(),
   );
+  const [filterStatus, setFilterStatus] = useState('all');
+  const [filterDate, setFilterDate] = useState('');
+  const [filterGroomerId, setFilterGroomerId] = useState('all');
+  const [filterSearch, setFilterSearch] = useState('');
   const [message, setMessage] = useState('');
   const [saveFailed, setSaveFailed] = useState(false);
   // The appointment being rescheduled, with its draft diary slot.
@@ -147,6 +170,32 @@ export default function DogGroomingBoard() {
   // Live quote from the same rules createAppointment snapshots.
   const quote = quoteAppointment({ serviceId, dogSize, addOnIds });
   const start = START_TIMES.find((entry) => entry.id === startTimeId);
+  const filters = {
+    status: filterStatus,
+    date: filterDate,
+    groomerId: filterGroomerId,
+    search: filterSearch,
+  };
+  const filtersActive = hasActiveFilters(filters);
+  const visibleAppointments = filterAppointments(appointments, filters);
+  const hasDemoAppointments = appointments.some(isDemoAppointment);
+
+  function clearFilters() {
+    setFilterStatus('all');
+    setFilterDate('');
+    setFilterGroomerId('all');
+    setFilterSearch('');
+  }
+
+  function handleClearDemo() {
+    const result = clearDemoAppointments(appointments);
+    setAppointments(result.appointments);
+    setEditingId(null);
+    setMessage(
+      `Cleared ${result.removed} demo appointment` +
+        `${result.removed === 1 ? '' : 's'}. Real bookings are untouched.`,
+    );
+  }
 
   function toggleAddOn(addOnId) {
     setAddOnIds((current) =>
@@ -453,19 +502,102 @@ export default function DogGroomingBoard() {
         ) : null;
       })()}
 
-      {boardGroups(appointments).map((group) => (
+      <fieldset>
+        <legend>Find a dog</legend>
+        <label>
+          Status
+          <select
+            value={filterStatus}
+            onChange={(event) => setFilterStatus(event.target.value)}
+          >
+            <option value="all">All statuses</option>
+            {Object.entries(STATUS_LABELS).map(([status, label]) => (
+              <option key={status} value={status}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Date
+          <input
+            type="date"
+            value={filterDate}
+            onChange={(event) => setFilterDate(event.target.value)}
+          />
+        </label>
+        <label>
+          Groomer
+          <select
+            value={filterGroomerId}
+            onChange={(event) => setFilterGroomerId(event.target.value)}
+          >
+            <option value="all">All groomers</option>
+            {GROOMERS.map((groomer) => (
+              <option key={groomer.id} value={groomer.id}>
+                {groomer.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Dog or owner
+          <input
+            value={filterSearch}
+            onChange={(event) => setFilterSearch(event.target.value)}
+            placeholder="Search dog or owner name"
+          />
+        </label>
+        {filtersActive ? (
+          <button type="button" onClick={clearFilters}>
+            Clear filters
+          </button>
+        ) : null}
+        <p role="status">
+          Showing {visibleAppointments.length} of {appointments.length}{' '}
+          appointments.
+        </p>
+      </fieldset>
+
+      {hasDemoAppointments ? (
+        <p>
+          Demo appointments are labelled (demo) on the board.{' '}
+          <button type="button" onClick={handleClearDemo}>
+            Clear demo appointments
+          </button>
+        </p>
+      ) : null}
+      {appointments.length === 0 ? (
+        <p>
+          The board is empty.{' '}
+          <button
+            type="button"
+            onClick={() => setAppointments(demoSeedAppointments())}
+          >
+            Load demo appointments
+          </button>
+        </p>
+      ) : null}
+      {filtersActive &&
+      visibleAppointments.length === 0 &&
+      appointments.length > 0 ? (
+        <p>No appointments match those filters — clear them to see the board.</p>
+      ) : null}
+
+      {boardGroups(visibleAppointments).map((group) => (
         <section key={group.status}>
           <h3>
             {group.label} ({group.appointments.length})
           </h3>
           {group.appointments.length === 0 ? (
-            <p>No dogs here yet.</p>
+            <p>{filtersActive ? 'No matching dogs here.' : 'No dogs here yet.'}</p>
           ) : (
             <ul>
               {group.appointments.map((appointment) => (
                 <li key={appointment.id}>
                   <strong>{appointment.dogName}</strong> ({appointment.ownerName}
-                  ) — {appointment.serviceName},{' '}
+                  ){isDemoAppointment(appointment) ? ' (demo)' : ''} —{' '}
+                  {appointment.serviceName},{' '}
                   {DOG_SIZES.find((size) => size.id === appointment.dogSize)
                     ?.label ?? appointment.dogSize}
                   , with {appointment.groomerName}, {appointment.date}{' '}
