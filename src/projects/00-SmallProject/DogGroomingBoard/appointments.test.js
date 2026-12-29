@@ -14,6 +14,7 @@ import {
   boardGroups,
   canAdvance,
   createAppointment,
+  daySummary,
   demoSeedAppointments,
   filterAppointments,
   formatDuration,
@@ -769,4 +770,148 @@ test('hasActiveFilters spots any restriction and ignores blanks', () => {
   assert.equal(hasActiveFilters({ date: '2026-12-29' }), true);
   assert.equal(hasActiveFilters({ search: 'miso' }), true);
   assert.equal(hasActiveFilters(null), false);
+});
+
+
+test('daySummary counts each status for that date only', () => {
+  const seed = demoSeedAppointments(new Date(2026, 11, 29, 7, 0));
+  const summary = daySummary(seed, '2026-12-29', new Date(2026, 11, 29, 7, 0));
+  assert.equal(summary.date, '2026-12-29');
+  // Five demo dogs today, one in every status; tomorrow's two
+  // booked dogs are tomorrow's summary, not today's.
+  assert.equal(summary.total, 5);
+  assert.deepEqual(summary.countsByStatus, {
+    booked: 1,
+    'checked-in': 1,
+    grooming: 1,
+    ready: 1,
+    collected: 1,
+  });
+  const tomorrow = daySummary(seed, '2026-12-30', new Date(2026, 11, 29, 7, 0));
+  assert.equal(tomorrow.total, 2);
+  assert.equal(tomorrow.countsByStatus.booked, 2);
+  assert.equal(tomorrow.countsByStatus.collected, 0);
+});
+
+test('daySummary splits collected takings: demo money is not takings', () => {
+  const seed = demoSeedAppointments(new Date(2026, 11, 29, 7, 0));
+  const summary = daySummary(seed, '2026-12-29', new Date(2026, 11, 29, 7, 0));
+  // The only collected dog is demo Biscuit at $120, so real
+  // takings are $0 and the $120 sits in the demo column.
+  assert.equal(summary.collectedCount, 1);
+  assert.equal(summary.realCollectedCount, 0);
+  assert.equal(summary.demoCollectedCount, 1);
+  assert.equal(summary.takingsCents, 0);
+  assert.equal(summary.demoTakingsCents, 12000);
+  assert.equal(summary.totalCollectedCents, 12000);
+  assert.equal(summary.gstIncludedInTakingsCents, 0);
+  assert.equal(summary.realBookedValueCents, 0);
+  assert.ok(summary.demoBookedValueCents > summary.demoTakingsCents);
+});
+
+test('daySummary adds real takings, GST component and booked value', () => {
+  const seed = demoSeedAppointments(new Date(2026, 11, 29, 7, 0));
+  const real = {
+    ...book({
+      id: 'appointment-real',
+      date: '2026-12-29',
+      startTimeId: 'start-1500',
+      groomerId: 'priya',
+      serviceId: 'bath-brush',
+      dogSize: 'small',
+    }),
+    status: 'collected',
+  };
+  const summary = daySummary(
+    [...seed, real],
+    '2026-12-29',
+    new Date(2026, 11, 29, 7, 0),
+  );
+  // Small bath & brush is $45, GST-inclusive: $4.09 of it is GST.
+  assert.equal(appointmentTotalCents(real), 4500);
+  assert.equal(summary.takingsCents, 4500);
+  assert.equal(summary.gstIncludedInTakingsCents, 409);
+  assert.equal(summary.demoTakingsCents, 12000);
+  assert.equal(summary.totalCollectedCents, 16500);
+  assert.equal(summary.realBookedValueCents, 4500);
+  assert.equal(summary.collectedCount, 2);
+});
+
+test('daySummary reports groomer minutes against cap and the busiest', () => {
+  const seed = demoSeedAppointments(new Date(2026, 11, 29, 7, 0));
+  const summary = daySummary(seed, '2026-12-29', new Date(2026, 11, 29, 7, 0));
+  const byId = Object.fromEntries(
+    summary.groomers.map((groomer) => [groomer.groomerId, groomer]),
+  );
+  // Jess: Biscuit 130m collected + Miso 15m nail trim = 145m of 420.
+  assert.equal(byId.jess.count, 2);
+  assert.equal(byId.jess.bookedMinutes, 145);
+  assert.equal(byId.jess.maxMinutes, 420);
+  assert.equal(byId.jess.remainingMinutes, 275);
+  assert.equal(byId.jess.capUsedPercent, 35);
+  // Tom is part-time: his cap is 240, and Rocky alone is on it.
+  assert.equal(byId.tom.count, 1);
+  assert.equal(byId.tom.maxMinutes, 240);
+  assert.equal(byId.tom.bookedMinutes, 105);
+  assert.equal(summary.busiestGroomer.groomerId, 'jess');
+  assert.equal(summary.busiestGroomer.bookedMinutes, 145);
+});
+
+test('daySummary uncollected and attention follow the clock', () => {
+  const seed = demoSeedAppointments(new Date(2026, 11, 29, 7, 0));
+  const morning = daySummary(seed, '2026-12-29', new Date(2026, 11, 29, 7, 0));
+  assert.equal(morning.uncollectedCount, 4);
+  assert.equal(morning.readyNotCollectedCount, 1);
+  assert.equal(morning.attentionCount, 0);
+  assert.ok(morning.uncollectedDemoValueCents > 0);
+  assert.equal(morning.uncollectedRealValueCents, 0);
+  // By 2pm Pepper (ready, expected 8:55am) and Miso (booked
+  // 1:30pm, not checked in) both need the counter.
+  const afternoon = daySummary(
+    seed,
+    '2026-12-29',
+    new Date(2026, 11, 29, 14, 0),
+  );
+  assert.equal(afternoon.attentionCount, 2);
+  assert.deepEqual(afternoon.attentionDogNames, ['Pepper', 'Miso']);
+  assert.equal(afternoon.uncollectedCount, 4);
+});
+
+test('daySummary empty day, tie break and junk input are safe', () => {
+  const empty = daySummary([], '2026-12-29', new Date(2026, 11, 29, 7, 0));
+  assert.equal(empty.total, 0);
+  assert.deepEqual(empty.countsByStatus, {
+    booked: 0,
+    'checked-in': 0,
+    grooming: 0,
+    ready: 0,
+    collected: 0,
+  });
+  assert.equal(empty.busiestGroomer, null);
+  assert.equal(empty.takingsCents, 0);
+  assert.equal(empty.uncollectedCount, 0);
+  assert.equal(empty.groomers.length, 3);
+  assert.ok(empty.groomers.every((groomer) => groomer.bookedMinutes === 0));
+  // Junk summarises as an empty day, never throws.
+  assert.equal(daySummary(null, '2026-12-29').total, 0);
+  assert.equal(daySummary([null, undefined], null).total, 0);
+  assert.equal(daySummary([], 42).date, '');
+  // A tie on booked minutes goes to the groomer listed first.
+  const jessDog = book({ id: 'a', date: '2026-12-29', startTimeId: 'start-0800' });
+  const priyaDog = book({
+    id: 'b',
+    date: '2026-12-29',
+    startTimeId: 'start-0800',
+    groomerId: 'priya',
+  });
+  const tie = daySummary([priyaDog, jessDog], '2026-12-29', NOW);
+  assert.equal(tie.busiestGroomer.groomerId, 'jess');
+});
+
+test('daySummary never mutates its input and ignores other dates', () => {
+  const seed = demoSeedAppointments(new Date(2026, 11, 29, 7, 0));
+  const before = JSON.stringify(seed);
+  const summary = daySummary(seed, '2026-12-31', new Date(2026, 11, 29, 7, 0));
+  assert.equal(summary.total, 0);
+  assert.equal(JSON.stringify(seed), before);
 });
