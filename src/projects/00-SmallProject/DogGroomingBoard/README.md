@@ -11,10 +11,12 @@ dog count. Prices are GST-inclusive AUD — the total shown is
 the total paid, with the GST component inside it stated for the
 receipt.
 
-Commit 4 of 5 (29 Dec 2026): a first visit loads demo seed
-appointments across every status, and the board can be filtered
-and searched by status, date, groomer, and dog or owner name.
-Day 3 added reschedule/cancel while still booked plus attention
+Commit 5 of 5 (30 Dec 2026): the day summary — counts per
+status, groomer minutes against cap, collected takings with
+demo appointments split out, busiest groomer, uncollected
+count. **Case finished.** Day 4 loaded demo seed appointments
+across every status and added board filters/search by status,
+date, groomer, and dog or owner name. Day 3 added reschedule/cancel while still booked plus attention
 flags for a start passed without check-in and a ready dog not
 collected. Day 2 wired
 the route in `src/App.js` (`/dogGroomingBoard`) and persisted
@@ -37,13 +39,14 @@ reasons, the board screen grouped by stage, and tests.
   while it is still booked (a dog already checked in cannot be
   moved) + attention flags for dogs whose start has passed
   without check-in and dogs ready but not collected.
-- **Day 4 (29 Dec 2026, this commit):** demo seed appointments across every
+- **Day 4 (29 Dec 2026):** demo seed appointments across every
   status + board filters and search (status, date, groomer,
   dog or owner name).
-- **Day 5 (30 Dec 2026):** day summary — appointments per
-  status, each groomer's booked minutes against their cap,
-  takings from collected appointments with demo appointments
-  split out, busiest groomer, uncollected count. Case finished.
+- **Day 5 (30 Dec 2026, this commit):** day summary —
+  appointments per status, each groomer's booked minutes
+  against their cap, takings from collected appointments with
+  demo appointments split out, busiest groomer, uncollected
+  count. Case finished.
 
 ## What it does for the business
 
@@ -72,6 +75,10 @@ start has passed with no check-in, and one ready and waiting
 past the time the owner was told. And when the phone rings —
 "is Pepper ready?", "what has Priya got on tomorrow?" — the
 counter filters the board instead of scanning five columns.
+At close, the day summary answers the owner's questions from
+the same board — how many dogs, who carried the day, what was
+banked, who has not been collected — with demo money kept out
+of the takings, so trying the board never inflates the till.
 
 ## 2026-12-26 — Day 1: price list, booking rules, groomer caps, screen
 
@@ -330,5 +337,58 @@ The rules stay in `appointments.js` as pure functions:
   or phone (there is no phone field), and it is a plain
   substring match — no fuzzy spelling tolerance for a name
   heard over a noisy counter.
-- Filters do not persist across a refresh, and there is still
-  no day summary (day 5).
+- Filters do not persist across a refresh.
+
+## 2026-12-30 — Day 5: day summary, case finished
+
+The board could run the day but could not close it. Now a
+"Day summary" section, with its own date picker defaulting to
+today, answers the end-of-day questions from the appointments
+themselves: how many dogs in each status, each groomer's booked
+minutes against their cap (with minutes left and cap used),
+takings from collected dogs with the GST component inside them,
+the day's booked value as promised against takings as banked,
+how many dogs are still to collect (and how many of those are
+ready and waiting), the busiest groomer, and which dogs that
+day need attention. The summary always covers the whole chosen
+day — the board filters above it never narrow the numbers, so
+"today's ready dogs with Priya" cannot quietly turn into
+today's takings.
+
+`daySummary(appointments, date, now)` in `appointments.js` is a
+pure function, derived on every render and never stored, so it
+cannot disagree with the board. Only that date counts.
+Collected demo dogs are split out of takings into their own
+line — a demo dog was never paid for, and the day-4 `demo: true`
+flag is what makes the split exact rather than a guess from
+names. Busiest groomer is most booked minutes, not most dogs,
+with a tie going to the groomer listed first; an empty day has
+no busiest groomer. Uncollected is every dog that date not yet
+collected, booked through ready, with ready dogs counted
+separately because those are waiting in a crate. Attention
+reuses the day-3 clock flags. Tests: 52/52 across
+`appointments.test.js` and `storage.test.js`, including the demo
+seed summarised end to end (five dogs today, one per status,
+$120 demo collected and $0 real takings until a real dog is
+collected).
+
+### Honest limits (finished case)
+
+- "Collected" means the dog went home, not that money changed
+  hands: there is no payment record, method, refund, discount
+  or no-show fee, so takings assumes every collected real dog
+  was paid in full at its snapshotted total. A salon till needs
+  a payment step this board does not have.
+- The summary is one date at a time, worked out in the browser.
+  There is no week or month view, no export, and no history
+  beyond whatever appointments still sit in this browser's
+  localStorage — clearing site data clears the record, and a
+  second device sees its own board, not this one.
+- Demo takings are only as honest as the `demo: true` flag: a
+  real booking typed in with a demo dog's name is real money,
+  correctly, and a demo dog edited into a real one would need
+  the flag removed by hand — there is no edit for it.
+- Attention flags and the summary refresh on render, not on a
+  timer, and there are still no reminders to owners, no phone
+  field, and no recurring bookings. Those are a booking system;
+  this case is the counter board, finished at five days.

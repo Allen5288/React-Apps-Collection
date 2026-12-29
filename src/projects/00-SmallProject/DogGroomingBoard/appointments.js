@@ -29,9 +29,13 @@
 // flags for a start passed without check-in and a ready dog not
 // yet collected. Day 4 adds demo seed appointments across every
 // status and board filters / search (status, date, groomer, dog
-// or owner name).
+// or owner name). Day 5 adds the day summary: counts per status,
+// each groomer's booked minutes against their cap, collected
+// takings with demo appointments split out, busiest groomer and
+// the uncollected count — derived from the board, never stored.
 import {
   CLOSE_MINUTES,
+  GROOMERS,
   getAddOn,
   getDogSize,
   getGroomer,
@@ -707,4 +711,117 @@ export function hasActiveFilters(filters = {}) {
     Boolean(filterText(filters?.date)) ||
     Boolean(filterText(filters?.search))
   );
+}
+
+
+// --- Day 5: day summary ---
+
+// The counter's end-of-day numbers for one date, derived from the
+// appointments themselves and never stored, so the summary can
+// never disagree with the board. Only appointments on `date`
+// count — tomorrow's bookings are tomorrow's summary. Money
+// follows the demo flag: takingsCents is collected real money
+// only, with demo takings reported beside it rather than inside
+// it, because a demo dog was never paid for. "Collected" is the
+// board's word for the dog going home; there is no payment
+// record behind it, so takings assumes a collected dog was paid
+// in full at its snapshotted total. Booked value is every
+// appointment that date at its snapshot, collected or not — the
+// day as promised, against takings as banked. Uncollected is
+// every dog that date not yet collected (booked through ready),
+// with ready dogs counted separately because those are the ones
+// waiting in a crate. Attention reuses day 3's clock flags for
+// that date at `now`. Busiest groomer is the most booked minutes
+// (not most dogs — the cap lesson again); a tie goes to the
+// groomer listed first in services.js, and an empty day has no
+// busiest groomer. An unknown status still counts in the total
+// and uncollected, just not in countsByStatus; an unknown
+// groomer counts everywhere except the groomer rows. Junk input
+// summarises as an empty day rather than throwing. The input is
+// never mutated, and board filters never narrow this — the
+// summary is the whole day, not the current view.
+export function daySummary(appointments, date, now = new Date()) {
+  const day = (Array.isArray(appointments) ? appointments : []).filter(
+    (appointment) => appointment && appointment.date === date,
+  );
+  const countsByStatus = Object.fromEntries(
+    STATUS_FLOW.map((status) => [status, 0]),
+  );
+  for (const appointment of day) {
+    if (appointment.status in countsByStatus) {
+      countsByStatus[appointment.status] += 1;
+    }
+  }
+  const groomers = GROOMERS.map((groomer) => {
+    const load = groomerDayLoad(day, date, groomer.id);
+    return {
+      groomerId: groomer.id,
+      name: groomer.name,
+      count: load.count,
+      bookedMinutes: load.bookedMinutes,
+      maxMinutes: load.maxMinutes,
+      remainingMinutes: load.remainingMinutes,
+      capUsedPercent:
+        load.maxMinutes > 0
+          ? Math.round((load.bookedMinutes / load.maxMinutes) * 100)
+          : 0,
+    };
+  });
+  const busiestGroomer = groomers.reduce(
+    (busiest, groomer) =>
+      groomer.bookedMinutes > 0 &&
+      (!busiest || groomer.bookedMinutes > busiest.bookedMinutes)
+        ? groomer
+        : busiest,
+    null,
+  );
+  const sumCents = (list) =>
+    list.reduce(
+      (sum, appointment) => sum + appointmentTotalCents(appointment),
+      0,
+    );
+  const collected = day.filter(
+    (appointment) => appointment.status === 'collected',
+  );
+  const realCollected = collected.filter(
+    (appointment) => !isDemoAppointment(appointment),
+  );
+  const demoCollected = collected.filter(isDemoAppointment);
+  const uncollected = day.filter(
+    (appointment) => appointment.status !== 'collected',
+  );
+  const takingsCents = sumCents(realCollected);
+  const attention = attentionAppointments(day, now);
+  return {
+    date: typeof date === 'string' ? date : '',
+    total: day.length,
+    countsByStatus,
+    groomers,
+    busiestGroomer,
+    collectedCount: collected.length,
+    realCollectedCount: realCollected.length,
+    demoCollectedCount: demoCollected.length,
+    takingsCents,
+    demoTakingsCents: sumCents(demoCollected),
+    totalCollectedCents: sumCents(collected),
+    gstIncludedInTakingsCents: gstIncludedCents(takingsCents),
+    realBookedValueCents: sumCents(
+      day.filter((appointment) => !isDemoAppointment(appointment)),
+    ),
+    demoBookedValueCents: sumCents(day.filter(isDemoAppointment)),
+    uncollectedCount: uncollected.length,
+    uncollectedRealValueCents: sumCents(
+      uncollected.filter(
+        (appointment) => !isDemoAppointment(appointment),
+      ),
+    ),
+    uncollectedDemoValueCents: sumCents(
+      uncollected.filter(isDemoAppointment),
+    ),
+    readyNotCollectedCount: countsByStatus.ready,
+    attentionCount: attention.length,
+    attentionDogNames: attention.map(
+      (entry) => entry.appointment.dogName,
+    ),
+  };
 }

@@ -38,6 +38,12 @@
 // (status, date, groomer, dog or owner name) narrow what is
 // shown; they are a view only and never change load, flags or
 // what is stored.
+//
+// Day 5: a day summary for a chosen date — counts per status,
+// each groomer's booked minutes against their cap, collected
+// takings with demo appointments split out, busiest groomer and
+// the uncollected count. It always covers the whole day; the
+// board filters above it never narrow the numbers.
 import { useEffect, useRef, useState } from 'react';
 import {
   ADD_ONS,
@@ -60,6 +66,7 @@ import {
   canRescheduleOrCancel,
   clearDemoAppointments,
   createAppointment,
+  daySummary,
   demoSeedAppointments,
   filterAppointments,
   formatDuration,
@@ -147,6 +154,9 @@ export default function DogGroomingBoard() {
   const [filterDate, setFilterDate] = useState('');
   const [filterGroomerId, setFilterGroomerId] = useState('all');
   const [filterSearch, setFilterSearch] = useState('');
+  const [summaryDate, setSummaryDate] = useState(() =>
+    localDateString(new Date()),
+  );
   const [message, setMessage] = useState('');
   const [saveFailed, setSaveFailed] = useState(false);
   // The appointment being rescheduled, with its draft diary slot.
@@ -179,6 +189,7 @@ export default function DogGroomingBoard() {
   const filtersActive = hasActiveFilters(filters);
   const visibleAppointments = filterAppointments(appointments, filters);
   const hasDemoAppointments = appointments.some(isDemoAppointment);
+  const summary = daySummary(appointments, summaryDate, new Date());
 
   function clearFilters() {
     setFilterStatus('all');
@@ -583,6 +594,74 @@ export default function DogGroomingBoard() {
       appointments.length > 0 ? (
         <p>No appointments match those filters — clear them to see the board.</p>
       ) : null}
+
+      <section>
+        <h3>Day summary</h3>
+        <label>
+          Summary date{' '}
+          <input
+            type="date"
+            value={summaryDate}
+            onChange={(event) => setSummaryDate(event.target.value)}
+          />
+        </label>
+        <p>
+          {summary.total} appointment{summary.total === 1 ? '' : 's'} on{' '}
+          {summaryDate || 'that date'} — the whole day, whatever the
+          filters above are showing.
+        </p>
+        <ul>
+          {Object.entries(STATUS_LABELS).map(([status, label]) => (
+            <li key={status}>
+              {label}: {summary.countsByStatus[status]}
+            </li>
+          ))}
+        </ul>
+        <ul>
+          {summary.groomers.map((groomer) => (
+            <li key={groomer.groomerId}>
+              {groomer.name}: {groomer.count} dog
+              {groomer.count === 1 ? '' : 's'},{' '}
+              {formatDuration(groomer.bookedMinutes)} booked of{' '}
+              {formatDuration(groomer.maxMinutes)} cap (
+              {groomer.capUsedPercent}%),{' '}
+              {formatDuration(groomer.remainingMinutes)} left
+            </li>
+          ))}
+        </ul>
+        <p>
+          Takings from collected dogs: {formatPriceCents(summary.takingsCents)}{' '}
+          from {summary.realCollectedCount} real appointment
+          {summary.realCollectedCount === 1 ? '' : 's'} (GST included:{' '}
+          {formatPriceCents(summary.gstIncludedInTakingsCents)}).
+          {summary.demoCollectedCount > 0
+            ? ` Demo collected: ${formatPriceCents(summary.demoTakingsCents)} from ${summary.demoCollectedCount} demo appointment${summary.demoCollectedCount === 1 ? '' : 's'} — not counted in takings.`
+            : ''}
+        </p>
+        <p>
+          Booked value for the day: {formatPriceCents(summary.realBookedValueCents)}{' '}
+          real
+          {summary.demoBookedValueCents > 0
+            ? ` plus ${formatPriceCents(summary.demoBookedValueCents)} demo`
+            : ''}
+          . Still to collect: {summary.uncollectedCount} dog
+          {summary.uncollectedCount === 1 ? '' : 's'} (
+          {summary.readyNotCollectedCount} ready and waiting), worth{' '}
+          {formatPriceCents(summary.uncollectedRealValueCents)} real
+          {summary.uncollectedDemoValueCents > 0
+            ? ` plus ${formatPriceCents(summary.uncollectedDemoValueCents)} demo`
+            : ''}
+          .
+        </p>
+        <p>
+          {summary.busiestGroomer
+            ? `Busiest groomer: ${summary.busiestGroomer.name} with ${formatDuration(summary.busiestGroomer.bookedMinutes)} booked.`
+            : 'No groomer has a dog booked that day yet.'}{' '}
+          {summary.attentionCount > 0
+            ? `Needs attention that day: ${summary.attentionDogNames.join(', ')}.`
+            : 'Nothing needs attention that day.'}
+        </p>
+      </section>
 
       {boardGroups(visibleAppointments).map((group) => (
         <section key={group.status}>
