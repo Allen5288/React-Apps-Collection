@@ -10,23 +10,24 @@ date. Prices are GST-inclusive AUD — the total shown is the
 total paid, with the GST component inside it stated for the
 receipt.
 
-Commit 1 of 5 (31 Dec 2026): the plant list with stock, per-order
-maximums and lead times, extras charged once per order, the
-order rules with named failure reasons, a bulk discount on
-larger plant orders, totals + GST component, status flow placed
-→ picking → ready → collected, the board screen grouped by
-stage, and tests. The route is not wired yet and orders are not
-persisted — that is day 2.
+Commit 2 of 5 (1 Jan 2027): the route is wired in `src/App.js`
+(`/plantNurseryBoard`) and orders persist in localStorage, so a
+refresh mid-morning does not wipe the board. Day 1 landed the
+plant list with stock, per-order maximums and lead times,
+extras charged once per order, the order rules with named
+failure reasons, a bulk discount on larger plant orders, totals
++ GST component, status flow placed → picking → ready →
+collected, the board screen grouped by stage, and tests.
 
 ## The five-day plan
 
-- **Day 1 (31 Dec 2026, this commit):** plant catalogue
+- **Day 1 (31 Dec 2026):** plant catalogue
   (GST-inclusive prices, stock, per-order maximum, lead time),
   extras, pickup windows, a daily picking cap counted in plants,
   order rules with named failure reasons, bulk discount from 10
   plants, totals + GST component, status flow, the board screen
   grouped by stage, tests.
-- **Day 2 (1 Jan 2027):** wire the route in `src/App.js` +
+- **Day 2 (1 Jan 2027, this commit):** wire the route in `src/App.js` +
   localStorage persistence, so a refresh mid-morning does not
   wipe the board.
 - **Day 3 (2 Jan 2027):** change or cancel an order while it is
@@ -142,3 +143,62 @@ boundary (ordered 31 Dec, lemon tree earliest pickup 2 Jan).
 - Quantities are taken as typed; a customer who orders six
   basil and wants two is a counter conversation, not a rule,
   until day 3 adds changing an order while it is still placed.
+
+## 2027-01-01 — Day 2: route + localStorage persistence
+
+The board is reachable at `/plantNurseryBoard` (one lazy import
+and one route in `src/App.js`, matching the earlier boards'
+camelCase routes), and orders now survive a refresh.
+
+`storage.js` keeps orders under one versioned key
+(`plant-nursery-board-v1`), following the DogGroomingBoard
+pattern: the functions take the storage object as an argument,
+so they are tested with `node --test` and no DOM.
+
+- Corrupt JSON loads as an empty board, never a crash, and
+  loading never writes — the broken entry stays in place to
+  inspect instead of being silently overwritten. The screen
+  also skips its first save for the same reason: writing the
+  just-loaded board straight back would destroy that evidence.
+- Only well-formed orders are kept: customer, a plant, extra
+  and pickup window the catalogue knows, a real calendar
+  pickup date, a status in the flow, and the order-time
+  snapshot (plant and extra names and integer-cent prices, no
+  duplicate plant or extra lines, quantities within the
+  per-order maximum, line totals that agree with unit price ×
+  quantity, a bulk discount recomputed from the snapshot, and
+  pickup minutes that agree with the window). The stock
+  counts, picking cap and board sort trust those numbers, so
+  a stored order that disagrees with itself is dropped rather
+  than allowed to corrupt them. Duplicate ids keep the first
+  — two orders with one id would advance together. An order
+  `createOrder` made always passes, so a real order is never
+  dropped.
+- A failed save (storage full, or blocked in private mode)
+  returns false instead of throwing; the order stays on
+  screen and the board warns it is not saved, so a refresh
+  losing it is never a surprise.
+- `hasStoredOrders` tells "nothing stored yet" apart from
+  "an empty board was stored", so the day-4 demo seed can
+  load only on a first visit. A corrupt or unreadable entry
+  counts as stored: unknown is not empty, and seeding must
+  never paper over it.
+
+Tests: 10/10 in `storage.test.js` with `node --test` (26/26
+across the case with day 1's `orders.test.js`), including a
+bulk order with an extra round-tripping unchanged and 23
+malformed variants dropped while the good order is kept.
+
+### Honest limits (day 2)
+
+- localStorage is per browser, per device: the board does not
+  sync between the counter computer and a phone, and clearing
+  site data clears the orders. It is persistence against a
+  refresh, not an order system of record.
+- Stored orders are validated against today's catalogue ids;
+  renaming a plant, extra or pickup-window id in
+  `catalogue.js` would drop stored orders that use the old id
+  on next load. Prices themselves are snapshotted, so a price
+  change is safe — only an id rename is not.
+- Still no change/cancel or attention flags (day 3), no demo
+  seed or filters (day 4), and no day summary (day 5).
