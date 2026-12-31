@@ -16,10 +16,12 @@
 // Stock is shared across orders and some plants need lead time,
 // so the form shows both before the order is taken.
 //
-// Day 1: orders are component-state only and the route is not
-// wired yet (day 2), so this screen is not reachable in the
-// running app from this commit alone.
-import { useState } from 'react';
+// Day 2: the route is wired in src/App.js (/plantNurseryBoard)
+// and orders persist in localStorage via storage.js, so a
+// refresh mid-morning does not wipe the board. A failed save
+// (storage full or blocked) keeps the order on screen and warns
+// that it is not saved, instead of losing it silently.
+import { useEffect, useRef, useState } from 'react';
 import { EXTRAS, PICKUP_WINDOWS, PLANTS } from './catalogue.js';
 import {
   advanceOrder,
@@ -36,6 +38,7 @@ import {
   stockRemaining,
   STATUS_LABELS,
 } from './orders.js';
+import { loadOrders, saveOrders } from './storage.js';
 
 const REASON_MESSAGES = {
   missing_customer: 'Add the customer name first.',
@@ -74,8 +77,22 @@ export default function PlantNurseryBoard() {
   );
   const [pickupWindowId, setPickupWindowId] = useState(PICKUP_WINDOWS[1].id);
   const [notes, setNotes] = useState('');
-  const [orders, setOrders] = useState([]);
+  const [orders, setOrders] = useState(() =>
+    loadOrders(window.localStorage),
+  );
   const [message, setMessage] = useState('');
+  const [saveFailed, setSaveFailed] = useState(false);
+  // Skip the first save: the board just loaded from storage, and
+  // writing it straight back would overwrite a corrupt entry
+  // before anyone could inspect it (see storage.js).
+  const firstRender = useRef(true);
+  useEffect(() => {
+    if (firstRender.current) {
+      firstRender.current = false;
+      return;
+    }
+    setSaveFailed(!saveOrders(window.localStorage, orders));
+  }, [orders]);
 
   const lines = PLANTS.filter(
     (plant) => Number(quantities[plant.id]) > 0,
@@ -274,6 +291,12 @@ export default function PlantNurseryBoard() {
       </form>
 
       {message ? <p role="status">{message}</p> : null}
+      {saveFailed ? (
+        <p role="alert">
+          This browser could not save the board (storage full or blocked).
+          Orders stay on screen, but a refresh will lose the latest changes.
+        </p>
+      ) : null}
 
       {boardGroups(orders).map((group) => (
         <section key={group.status}>
