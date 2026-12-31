@@ -34,6 +34,7 @@ const BikeRepairBoard = lazy(() => import("./projects/00-SmallProject/BikeRepair
 const FloristOrderBoard = lazy(() => import("./projects/00-SmallProject/FloristOrderBoard/FloristOrderBoard.jsx"));
 const BakeryPreorderBoard = lazy(() => import("./projects/00-SmallProject/BakeryPreorderBoard/BakeryPreorderBoard.jsx"));
 const DogGroomingBoard = lazy(() => import("./projects/00-SmallProject/DogGroomingBoard/DogGroomingBoard.jsx"));
+const PlantNurseryBoard = lazy(() => import("./projects/00-SmallProject/PlantNurseryBoard/PlantNurseryBoard.jsx"));
 
 export default function App() {
   // Always use /React-Apps-Collection as basename for both development and production
@@ -53,6 +54,7 @@ export default function App() {
           <Route path="/floristOrderBoard" element={<FloristOrderBoard />} />
           <Route path="/bakeryPreorderBoard" element={<BakeryPreorderBoard />} />
           <Route path="/dogGroomingBoard" element={<DogGroomingBoard />} />
+          <Route path="/plantNurseryBoard" element={<PlantNurseryBoard />} />
           <Route path="/debouncedSearch" element={<DebouncedSearch />} />
           <Route path="/reactEssentials" element={<ReactEssentials />} />
           <Route path="/ticTacToe" element={<TicTacToe />} />
