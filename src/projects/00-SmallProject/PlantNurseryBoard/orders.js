@@ -26,6 +26,12 @@
 // advanceOrder moves exactly one step and refuses at the end of
 // the flow; there is no skipping (an order cannot be ready before
 // it has been picked) and no going backwards.
+//
+// Day 3 adds change / cancel while an order is still placed, plus
+// attention flags. Once picking starts the plants are being
+// staged for that customer, so the order is no longer a diary
+// entry to shuffle; cancelling removes it from the board, which
+// is what frees its stock and bench places straight away.
 import {
   BULK_DISCOUNT_MIN_PLANTS,
   BULK_DISCOUNT_PERCENT,
@@ -338,4 +344,300 @@ export function boardGroups(orders) {
           a.customerName.localeCompare(b.customerName),
       ),
   }));
+}
+
+// --- Day 3: change / cancel while placed, plus attention flags ---
+
+// Only a placed order can be changed or cancelled. Once picking
+// starts, plants are being staged for that customer and the
+// promise on the bench no longer matches a shuffled diary entry;
+// ready and collected are settled. The screen hides the buttons,
+// but the rule lives here so it holds however it is called.
+export function canChangeOrCancel(order) {
+  return order?.status === 'placed';
+}
+
+// Cancel a still-placed order: it leaves the board entirely,
+// which frees its stock and its bench places for another customer
+// straight away (both rules count every order on the board).
+// There is no "cancelled" status to keep, because a cancelled
+// order needs no stage and no takings. Returns the new board;
+// the input array is never mutated.
+export function cancelOrder(orders, orderId) {
+  const order = orders.find((entry) => entry.id === orderId);
+  if (!order) return { ok: false, reason: 'not_found' };
+  if (!canChangeOrCancel(order)) return { ok: false, reason: 'not_placed' };
+  return {
+    ok: true,
+    cancelled: order,
+    orders: orders.filter((entry) => entry.id !== orderId),
+  };
+}
+
+// Change a still-placed order. Any field left out of `changes`
+// keeps its current value; the id and placed status are kept and
+// the input order is never mutated. The same named refusals as
+// createOrder apply, with three differences that keep a change
+// from being punished for promises it already holds:
+//
+// - The order does not count against itself: stock and bench
+//   checks run against every other order, so keeping the same
+//   plants on a full bench day, or the last monsteras, is not
+//   refused for clashing with its own reservation.
+// - Keeping the same pickup date and window is allowed even
+//   after that window has started today (the customer rang to
+//   add a basil to a window already held). Moving to a different
+//   date or window must pass the full not-in-the-past and
+//   not-already-started checks.
+// - Lead time: moving the pickup is a new promise, so the whole
+//   order's lead time is re-checked from today. Keeping the
+//   pickup, only a new plant line or an increased quantity
+//   imposes lead time from today — plants already reserved for
+//   that date are already on their way, and re-imposing their
+//   lead time would refuse an unchanged save.
+//
+// Prices already quoted are honoured: a plant or extra already
+// on the order keeps its snapshotted name and price even if the
+// catalogue has moved since; a plant or extra added by the
+// change is priced from today's catalogue. The bulk discount is
+// recomputed from the resulting snapshot, so crossing the
+// 10-plant threshold in either direction reprices the discount
+// and nothing else.
+export function changeOrder(
+  order,
+  changes = {},
+  existingOrders = [],
+  now = new Date(),
+) {
+  if (!order) return { ok: false, reason: 'not_found' };
+  if (!canChangeOrCancel(order)) return { ok: false, reason: 'not_placed' };
+
+  const customerName = (changes.customerName ?? order.customerName).trim();
+  if (!customerName) return { ok: false, reason: 'missing_customer' };
+
+  const pickupDate = changes.pickupDate ?? order.pickupDate;
+  if (!isRealDate(pickupDate)) return { ok: false, reason: 'invalid_date' };
+
+  const pickupWindow = getPickupWindow(
+    changes.pickupWindowId ?? order.pickupWindowId,
+  );
+  if (!pickupWindow) return { ok: false, reason: 'unknown_pickup_window' };
+
+  const samePickup =
+    pickupDate === order.pickupDate &&
+    pickupWindow.id === order.pickupWindowId;
+  if (!samePickup) {
+    if (pickupDate < localDateString(now)) {
+      return { ok: false, reason: 'date_in_past' };
+    }
+    if (
+      pickupDate === localDateString(now) &&
+      now.getHours() * 60 + now.getMinutes() >= pickupWindow.startMinutes
+    ) {
+      return { ok: false, reason: 'pickup_window_passed' };
+    }
+  }
+
+  const lines = mergeLines(
+    changes.lines ??
+      order.lines.map((line) => ({
+        plantId: line.plantId,
+        quantity: line.quantity,
+      })),
+  );
+  if (lines.length === 0) return { ok: false, reason: 'empty_order' };
+  for (const line of lines) {
+    const plant = getPlant(line.plantId);
+    if (!plant) return { ok: false, reason: 'unknown_plant' };
+    if (!Number.isInteger(line.quantity) || line.quantity < 1) {
+      return { ok: false, reason: 'invalid_quantity', plantId: plant.id };
+    }
+    if (line.quantity > plant.maxPerOrder) {
+      return {
+        ok: false,
+        reason: 'over_max_per_order',
+        plantId: plant.id,
+        maxPerOrder: plant.maxPerOrder,
+      };
+    }
+  }
+
+  const extraIds = [
+    ...new Set(
+      changes.extraIds ?? order.extras.map((extra) => extra.extraId),
+    ),
+  ];
+  for (const extraId of extraIds) {
+    if (!getExtra(extraId)) return { ok: false, reason: 'unknown_extra' };
+  }
+
+  // Lead time, as described above: a moved pickup re-checks every
+  // line from today; a kept pickup checks only what is new or
+  // increased against the original reservation.
+  const originalQuantities = new Map(
+    order.lines.map((line) => [line.plantId, line.quantity]),
+  );
+  const leadLines = samePickup
+    ? lines.filter(
+        (line) => line.quantity > (originalQuantities.get(line.plantId) ?? 0),
+      )
+    : lines;
+  if (leadLines.length > 0) {
+    const leadDays = Math.max(
+      ...leadLines.map((line) => getPlant(line.plantId).readyInDays),
+    );
+    const earliestPickupDate = dateOffsetString(now, leadDays);
+    if (pickupDate < earliestPickupDate) {
+      return { ok: false, reason: 'lead_time', earliestPickupDate };
+    }
+  }
+
+  const others = existingOrders.filter((entry) => entry.id !== order.id);
+  for (const line of lines) {
+    const available = stockRemaining(others, line.plantId);
+    if (line.quantity > available) {
+      return {
+        ok: false,
+        reason: 'insufficient_stock',
+        plantId: line.plantId,
+        available,
+      };
+    }
+  }
+
+  const plantCount = lines.reduce((sum, line) => sum + line.quantity, 0);
+  const load = pickupDayLoad(others, pickupDate);
+  if (plantCount > load.remainingPlants) {
+    return {
+      ok: false,
+      reason: 'picking_day_full',
+      remainingPlants: load.remainingPlants,
+    };
+  }
+
+  // Snapshot: keep the quoted name and price for anything already
+  // on the order; price additions from today's catalogue.
+  const originalLines = new Map(
+    order.lines.map((line) => [line.plantId, line]),
+  );
+  const changedLines = lines.map((line) => {
+    const original = originalLines.get(line.plantId);
+    const plant = getPlant(line.plantId);
+    const name = original?.name ?? plant.name;
+    const unitPriceCents = original?.unitPriceCents ?? plant.priceCents;
+    return {
+      plantId: plant.id,
+      name,
+      unitPriceCents,
+      quantity: line.quantity,
+      lineTotalCents: unitPriceCents * line.quantity,
+    };
+  });
+  const originalExtras = new Map(
+    order.extras.map((extra) => [extra.extraId, extra]),
+  );
+  const changedExtras = extraIds.map((extraId) => {
+    const original = originalExtras.get(extraId);
+    const extra = getExtra(extraId);
+    return {
+      extraId: extra.id,
+      name: original?.name ?? extra.name,
+      priceCents: original?.priceCents ?? extra.priceCents,
+    };
+  });
+  const plantSubtotalCents = changedLines.reduce(
+    (sum, line) => sum + line.lineTotalCents,
+    0,
+  );
+  const discountCents =
+    plantCount >= BULK_DISCOUNT_MIN_PLANTS
+      ? Math.round((plantSubtotalCents * BULK_DISCOUNT_PERCENT) / 100)
+      : 0;
+
+  return {
+    ok: true,
+    order: {
+      ...order,
+      customerName,
+      lines: changedLines,
+      extras: changedExtras,
+      discountCents,
+      pickupDate,
+      pickupWindowId: pickupWindow.id,
+      pickupStartMinutes: pickupWindow.startMinutes,
+      notes: (changes.notes ?? order.notes).trim(),
+      status: 'placed',
+    },
+  };
+}
+
+// Minutes from a date + minutes-after-midnight to `now`, positive
+// when that moment has passed. Built from local parts so a
+// daylight-saving change does not shift the flag by an hour.
+function minutesPast(date, minutes, now) {
+  const [year, month, day] = date.split('-').map(Number);
+  const moment = new Date(year, month - 1, day, 0, minutes);
+  return Math.floor((now - moment) / 60000);
+}
+
+// "45 min", "2 h 5 min", "1 d 3 h" — how long past the pickup
+// window an order is, in words the counter can act on.
+export function formatWaitMinutes(minutes) {
+  if (!Number.isFinite(minutes) || minutes < 1) return '0 min';
+  const whole = Math.floor(minutes);
+  const days = Math.floor(whole / (24 * 60));
+  const hours = Math.floor((whole % (24 * 60)) / 60);
+  const rest = whole % 60;
+  if (days > 0) return hours > 0 ? `${days} d ${hours} h` : `${days} d`;
+  if (hours > 0) return rest > 0 ? `${hours} h ${rest} min` : `${hours} h`;
+  return `${rest} min`;
+}
+
+// Attention flags for one order at `now` (injectable for tests).
+// Two orders need the counter, not just the board:
+// - pickup_passed: still placed or picking, but the pickup
+//   window has started without the order being ready or
+//   collected — the customer may be at the counter, running
+//   late, or have forgotten, and the bench place is held.
+// - ready_not_collected: marked ready and the pickup window
+//   has passed without collection, so staged plants are waiting
+//   and the customer may need a call. An order readied early,
+//   before its window, is not flagged yet — the customer was
+//   told the later time, and there is no ready-at timestamp, so
+//   the window start is the honest clock available.
+// A collected order is never flagged, and exactly at the window
+// start nothing is late yet. Flags are derived from the clock,
+// never stored: advancing or collecting an order clears or
+// changes its flag with nothing to tidy up by hand.
+export function attentionFlags(order, now = new Date()) {
+  if (!order || !isRealDate(order.pickupDate ?? '')) return [];
+  if (!Number.isFinite(order.pickupStartMinutes)) return [];
+  const minutesLate = minutesPast(
+    order.pickupDate,
+    order.pickupStartMinutes,
+    now,
+  );
+  if (minutesLate <= 0) return [];
+  if (order.status === 'ready') {
+    return [{ kind: 'ready_not_collected', minutesWaiting: minutesLate }];
+  }
+  if (order.status === 'placed' || order.status === 'picking') {
+    return [{ kind: 'pickup_passed', minutesLate }];
+  }
+  return [];
+}
+
+// Every order needing attention at `now`, earliest pickup first
+// (date, then window, then customer name — the board's order),
+// so the counter works the oldest problem first.
+export function attentionOrders(orders, now = new Date()) {
+  return orders
+    .map((order) => ({ order, flags: attentionFlags(order, now) }))
+    .filter((entry) => entry.flags.length > 0)
+    .sort(
+      (a, b) =>
+        a.order.pickupDate.localeCompare(b.order.pickupDate) ||
+        a.order.pickupStartMinutes - b.order.pickupStartMinutes ||
+        a.order.customerName.localeCompare(b.order.customerName),
+    );
 }

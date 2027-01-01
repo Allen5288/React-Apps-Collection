@@ -10,13 +10,16 @@ date. Prices are GST-inclusive AUD — the total shown is the
 total paid, with the GST component inside it stated for the
 receipt.
 
-Commit 2 of 5 (1 Jan 2027): the route is wired in `src/App.js`
-(`/plantNurseryBoard`) and orders persist in localStorage, so a
-refresh mid-morning does not wipe the board. Day 1 landed the
-plant list with stock, per-order maximums and lead times,
-extras charged once per order, the order rules with named
-failure reasons, a bulk discount on larger plant orders, totals
-+ GST component, status flow placed → picking → ready →
+Commit 3 of 5 (2 Jan 2027): a still-placed order can be changed
+or cancelled, freeing its stock and bench places straight away,
+and the board flags pickup windows that pass without collection
+and ready orders still waiting. Day 2 wired the route in
+`src/App.js` (`/plantNurseryBoard`) and persisted orders in
+localStorage, so a refresh mid-morning does not wipe the board.
+Day 1 landed the plant list with stock, per-order maximums and
+lead times, extras charged once per order, the order rules with
+named failure reasons, a bulk discount on larger plant orders,
+totals + GST component, status flow placed → picking → ready →
 collected, the board screen grouped by stage, and tests.
 
 ## The five-day plan
@@ -27,13 +30,13 @@ collected, the board screen grouped by stage, and tests.
   order rules with named failure reasons, bulk discount from 10
   plants, totals + GST component, status flow, the board screen
   grouped by stage, tests.
-- **Day 2 (1 Jan 2027, this commit):** wire the route in `src/App.js` +
+- **Day 2 (1 Jan 2027):** wire the route in `src/App.js` +
   localStorage persistence, so a refresh mid-morning does not
   wipe the board.
-- **Day 3 (2 Jan 2027):** change or cancel an order while it is
-  still placed (stock and bench places freed straight away) +
-  attention flags for a pickup window passed without collection
-  and a ready order still waiting.
+- **Day 3 (2 Jan 2027, this commit):** change or cancel an order
+  while it is still placed (stock and bench places freed
+  straight away) + attention flags for a pickup window passed
+  without collection and a ready order still waiting.
 - **Day 4 (3 Jan 2027):** demo seed orders across every status +
   board filters and search (status, pickup date, plant, customer
   name).
@@ -61,6 +64,13 @@ bench the way it should. Every total is quoted from the same
 price list the board charges from, in GST-inclusive prices, and
 each order snapshots its plant and extra prices, so a price
 change tomorrow never rewrites what someone was quoted today.
+Plans change, so an order that has not started picking can be
+changed or cancelled from the board and its plants and bench
+places are freed for another customer straight away; and the
+board itself points at the orders that need a person rather
+than a stage — one whose pickup window has passed without
+collection, and one staged and waiting past the window the
+customer was told.
 
 ## 2026-12-31 — Day 1: catalogue, stock and lead-time rules, screen
 
@@ -202,3 +212,107 @@ malformed variants dropped while the good order is kept.
   change is safe — only an id rename is not.
 - Still no change/cancel or attention flags (day 3), no demo
   seed or filters (day 4), and no day summary (day 5).
+
+## 2027-01-02 — Day 3: change/cancel while placed + attention flags
+
+Customers ring up: the ute is full, work ran late, can we add
+two lavender and move to Saturday. Until today the board could
+only take orders and move them along stages, so a changed plan
+meant a wrong board — and the plants stayed promised to someone
+who no longer wanted them. Now a still-placed order carries
+Change and Cancel buttons; once picking starts the buttons go
+away, because plants are being staged for that customer and the
+order is no longer a diary entry to shuffle.
+
+The rules stay in `orders.js` as pure functions:
+
+- `cancelOrder(orders, id)` removes a still-placed order from
+  the board and returns the new board. There is no "cancelled"
+  status: a cancelled order needs no stage and no takings, and
+  removing it is what frees its stock and bench places straight
+  away, since both rules count every order on the board. An
+  order past placed is refused by name (`not_placed`), as is an
+  unknown id (`not_found`). The screen asks for confirmation
+  first, with the customer, date and window in the question.
+- `changeOrder(order, changes, existing, now)` changes the
+  customer, plant lines, extras, pickup date/window and/or
+  notes — any field left out keeps its current value, and the
+  id and placed status are kept. The same named refusals as a
+  fresh order apply, with three differences so a change is not
+  punished for promises it already holds. The order does not
+  count against itself in the stock and bench checks, so
+  keeping the last monsteras, or a place on a full bench day,
+  is not refused for clashing with its own reservation.
+  Keeping the same pickup date and window is allowed even
+  after that window has started today (the customer rang to
+  add a basil to a window already held); moving to a different
+  date or window must pass the full not-in-the-past and
+  not-already-started checks. And lead time follows what is
+  actually new: moving the pickup is a new promise, so the
+  whole order's lead time is re-checked from today, but
+  keeping the pickup, only a new plant line or an increased
+  quantity imposes lead time — a lemon tree already reserved
+  for Saturday does not start its two days again because the
+  notes changed on Friday.
+- Prices already quoted are honoured through a change: a plant
+  or extra already on the order keeps its snapshotted name and
+  price even if the catalogue has moved since, while anything
+  added by the change is priced from today's catalogue. The
+  bulk discount is recomputed from the resulting snapshot, so
+  crossing the 10-plant threshold in either direction reprices
+  the discount and nothing else. A changed order still passes
+  the day-2 storage validation, so it survives a refresh.
+- `attentionFlags(order, now)` flags the two orders that need
+  the counter: `pickup_passed` (still placed or picking, the
+  pickup window has started without the order being ready or
+  collected, with how long ago) and `ready_not_collected`
+  (marked ready and the pickup window has passed without
+  collection, with how long it has been waiting). An order
+  readied early, before its window, is not flagged yet — the
+  customer was told the later time, and there is no ready-at
+  timestamp, so the window start is the honest clock
+  available. Exactly at the window start nothing is late yet,
+  and a collected order is never flagged. Flags are derived
+  from the clock on each render and never stored, so advancing
+  or collecting an order clears or changes its flag with
+  nothing to tidy up by hand. `attentionOrders(orders, now)`
+  collects every flagged order earliest pickup first; the
+  screen shows the count and names at the top of the board
+  and the flag in place on each order's card, with the wait
+  in words (`formatWaitMinutes`: "45 min", "2 h 5 min").
+
+Changing an order loads it back into the form; while it is
+loaded, the stock-left and bench figures in the form exclude
+the order being changed, matching the checks `changeOrder`
+runs, and "Stop changing" leaves the order as it was.
+
+Tests: 16 new in `orders.test.js` (32 in that file, 42 across
+the case with `storage.test.js`), run with `node --test`,
+including cancel freeing stock and bench places, a change
+keeping quoted snapshot prices while additions price from the
+catalogue, the bulk discount crossing its threshold both ways,
+self-exclusion on a full bench and sold-out stock, lead time
+for a newly added lemon tree versus one already reserved, and
+flags for placed, picking, ready, collected and future orders.
+
+### Honest limits (day 3)
+
+- Cancelling deletes the order outright: no cancellation
+  history, no no-show record, and no undo beyond ordering
+  again. A nursery that wants to spot repeat no-shows needs
+  that record kept somewhere, which this board does not do.
+- The live quote in the form while changing an order prices
+  today's catalogue, so if prices have moved since the order
+  was placed the quote can differ from the saved total, which
+  honours the quoted snapshot for plants and extras already
+  on the order. The form says so; the saved total is the one
+  in the confirmation message.
+- The ready flag works from the pickup window, not from when
+  the order was actually marked ready, so an order readied an
+  hour early and collected on time was never flagged, and one
+  readied late is flagged from the window, not the real time.
+- Flags refresh when the board re-renders, not on a timer: a
+  board left open untouched will not flag an order the minute
+  its window passes until something on screen changes.
+- Still no demo seed or filters (day 4) and no day summary
+  (day 5).
